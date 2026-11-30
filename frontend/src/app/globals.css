@@ -1,26 +1,113 @@
 @import "tailwindcss";
 
+/* -------------------------------------------------------------------------- */
+/* UNIVERSAL MULTI-CLIENT THEME VARIABLES                                      */
+/* SSR Initialized with Auren Living Luxury Tokens                             */
+/* -------------------------------------------------------------------------- */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Brand Palette */
+  --brand-primary: #241E1A;
+  --brand-primary-hover: #171412;
+  --brand-primary-fg: #FAF7F2;
+
+  --brand-secondary: #8C7E72;
+  --brand-secondary-hover: #73665B;
+  --brand-secondary-fg: #FFFFFF;
+
+  --brand-background: #FAF7F2;
+  --brand-surface: #FFFFFF;
+  --brand-surface-subtle: #F3EDE4;
+  --brand-surface-elevated: #FFFFFF;
+
+  --brand-text: #1E1A17;
+  --brand-text-muted: #786F66;
+  --brand-text-inverted: #FAF7F2;
+
+  --brand-accent: #B5956D;
+  --brand-accent-hover: #9F8057;
+  --brand-accent-fg: #FFFFFF;
+
+  --brand-border: #E7E0D6;
+  --brand-border-subtle: #EFE9DF;
+  --brand-border-hover: #D3C7B9;
+
+  --brand-success: #4D6D53;
+  --brand-success-fg: #FFFFFF;
+  --brand-warning: #BD8B3A;
+  --brand-warning-fg: #FFFFFF;
+  --brand-error: #A8483B;
+  --brand-error-fg: #FFFFFF;
+
+  /* UI Styling Tokens */
+  --radius-btn: 2px;
+  --radius-card: 4px;
+  --radius-input: 2px;
+  --radius-badge: 9999px;
+
+  --shadow-subtle: 0 1px 3px rgba(36, 30, 26, 0.04);
+  --shadow-card: 0 4px 20px -2px rgba(36, 30, 26, 0.05);
+  --shadow-elevated: 0 12px 36px -4px rgba(36, 30, 26, 0.08);
+  --shadow-dropdown: 0 10px 30px -5px rgba(36, 30, 26, 0.12);
+
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-normal: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* Tailwind v4 Semantic Design Token Mappings */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+  --color-primary: var(--brand-primary);
+  --color-primary-hover: var(--brand-primary-hover);
+  --color-primary-foreground: var(--brand-primary-fg);
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-secondary: var(--brand-secondary);
+  --color-secondary-hover: var(--brand-secondary-hover);
+  --color-secondary-foreground: var(--brand-secondary-fg);
+
+  --color-background: var(--brand-background);
+  --color-surface: var(--brand-surface);
+  --color-surface-subtle: var(--brand-surface-subtle);
+  --color-surface-elevated: var(--brand-surface-elevated);
+
+  --color-text-main: var(--brand-text);
+  --color-text-muted: var(--brand-text-muted);
+  --color-text-inverted: var(--brand-text-inverted);
+
+  --color-accent: var(--brand-accent);
+  --color-accent-hover: var(--brand-accent-hover);
+  --color-accent-foreground: var(--brand-accent-fg);
+
+  --color-border: var(--brand-border);
+  --color-border-subtle: var(--brand-border-subtle);
+  --color-border-hover: var(--brand-border-hover);
+
+  --color-success: var(--brand-success);
+  --color-warning: var(--brand-warning);
+  --color-error: var(--brand-error);
+
+  --font-heading: var(--font-heading);
+  --font-body: var(--font-body);
+
+  --radius-btn: var(--radius-btn);
+  --radius-card: var(--radius-card);
+  --radius-input: var(--radius-input);
+  --radius-badge: var(--radius-badge);
+
+  --shadow-subtle: var(--shadow-subtle);
+  --shadow-card: var(--shadow-card);
+  --shadow-elevated: var(--shadow-elevated);
+  --shadow-dropdown: var(--shadow-dropdown);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--brand-background);
+  color: var(--brand-text);
+  font-family: var(--font-body), "Plus Jakarta Sans", system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading), "Playfair Display", Georgia, serif;
 }
