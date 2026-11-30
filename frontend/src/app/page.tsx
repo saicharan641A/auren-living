@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
 import {
   Header,
   Footer,
@@ -8,199 +10,479 @@ import {
   Container,
   SectionHeading,
   Button,
-  Price,
-  Breadcrumb,
-  ProductGrid,
   CategoryCard,
+  ProductCard,
+  QuickViewModal,
 } from "@/components";
 import { MOCK_CATEGORIES, MOCK_PRODUCTS } from "@/lib/mock-data";
 import { Product } from "@/types/product.types";
-import { ArrowRight, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Sparkles,
+  ShieldCheck,
+  Compass,
+  Hammer,
+  CheckCircle2,
+  Box,
+} from "lucide-react";
 import { useTheme } from "@/theme";
 
 export default function Home() {
   const { brand } = useTheme();
+
+  // Interactive UI State
   const [cartCount, setCartCount] = useState(2);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selectedProductForQuickView, setSelectedProductForQuickView] = useState<Product | null>(null);
+  const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
+  const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>("All");
 
-  const handleAddToCart = (product: Product) => {
-    setCartCount((prev) => prev + 1);
-    setToastMessage(`Added "${product.name}" to cart`);
-    setTimeout(() => setToastMessage(null), 3000);
+  const showToast = (message: string) => {
+    setToastMessage(message);
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 3200);
+  };
+
+  const handleAddToCart = (product: Product, quantity = 1, selectedColor?: string) => {
+    setCartCount((prev) => prev + quantity);
+    const colorNotice = selectedColor ? ` (${selectedColor})` : "";
+    showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
   };
 
   const handleQuickView = (product: Product) => {
-    setToastMessage(`Quick view opened for: ${product.name}`);
-    setTimeout(() => setToastMessage(null), 3000);
+    setSelectedProductForQuickView(product);
+    setIsQuickViewOpen(true);
   };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-background text-text-main">
-      {/* 1. Announcement Bar & 2. Header (with 3. DesktopNav, 4. MobileNav, 5. Logo, 6. Search, 7. Account, 8. Cart) */}
-      <Header cartCount={cartCount} />
+  // Filter products by selected category
+  const filteredProducts =
+    activeCategoryFilter === "All"
+      ? MOCK_PRODUCTS
+      : MOCK_PRODUCTS.filter(
+          (p) => p.category.toLowerCase() === activeCategoryFilter.toLowerCase()
+        );
 
-      {/* Floating Interactive Toast */}
+  const categories = ["All", "Living", "Dining", "Lighting", "Objects"];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
+      {/* 1. Announcement Bar & 2. Header */}
+      <Header
+        cartCount={cartCount}
+        announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
+      />
+
+      {/* Floating Interactive Toast Feedback */}
       {toastMessage && (
         <aside
           aria-live="polite"
-          className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-card bg-primary text-primary-foreground text-xs shadow-elevated border border-border/20 flex items-center gap-2 animate-fadeIn"
+          className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-card bg-primary text-primary-foreground text-xs font-medium shadow-elevated border border-border/20 flex items-center gap-2.5 animate-fadeIn"
         >
-          <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+          <Sparkles className="w-4 h-4 text-accent shrink-0" />
           <span>{toastMessage}</span>
         </aside>
       )}
 
-      <main className="flex-1 py-10 sm:py-16 space-y-16 sm:space-y-24">
-        {/* Component Showcase Intro Banner */}
-        <Container size="2xl">
-          <div className="p-8 sm:p-12 rounded-card bg-surface border border-border shadow-card flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-accent">
-                Component Preview & Design System Catalog
-              </span>
-              <h1 className="text-3xl sm:text-4xl font-normal font-heading text-primary mt-2">
-                Shared E-Commerce Architecture
+      <main className="flex-1">
+        {/* ================================================================= */}
+        {/* 1. FULL-WIDTH LIFESTYLE HERO WITH OVERLAY                         */}
+        {/* ================================================================= */}
+        <section
+          aria-label="Hero Showcase"
+          className="relative w-full h-[88vh] min-h-[580px] max-h-[920px] flex items-center justify-center overflow-hidden"
+        >
+          {/* Background Lifestyle Image */}
+          <Image
+            src="https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=2400&q=85"
+            alt="Minimalist architectural living room featuring honed travertine and sculptural furniture"
+            fill
+            priority
+            className="object-cover object-center scale-100 transition-transform duration-1000 ease-out"
+          />
+
+          {/* Luxury Multi-Stop Vignette Gradient */}
+          <div className="absolute inset-0 bg-gradient-to-t from-primary/90 via-primary/45 to-primary/30" />
+          <div className="absolute inset-0 bg-primary/20 backdrop-brightness-[0.9]" />
+
+          {/* Hero Content */}
+          <Container size="2xl" className="relative z-10 text-primary-foreground">
+            <div className="max-w-3xl">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-badge bg-white/10 backdrop-blur-md border border-white/20 mb-6">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+                <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.28em] text-white">
+                  Autumn / Winter 2026 Collection
+                </span>
+              </div>
+
+              <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-normal font-heading leading-[1.08] tracking-tight text-white mb-6">
+                Forms That Calm. <br />
+                <span className="italic font-light text-white/90">Spaces That Endure.</span>
               </h1>
-              <p className="text-sm text-text-muted font-light max-w-xl mt-2">
-                All 18 reusable components connected strictly through universal theme tokens and semantic Tailwind classes.
+
+              <p className="text-base sm:text-lg md:text-xl text-white/85 font-light leading-relaxed max-w-xl mb-10">
+                Sculpted from unfilled Roman travertine, solid French white oak, and tactile Belgian bouclé. Architectural furniture designed as quiet sanctuaries for modern life.
+              </p>
+
+              <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-center">
+                <Button
+                  variant="accent"
+                  size="lg"
+                  rightIcon={<ArrowRight className="w-4 h-4" />}
+                  onClick={() => {
+                    document.getElementById("collection-section")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                  className="shadow-elevated"
+                >
+                  Explore Collection
+                </Button>
+                <Link href="/trade">
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full sm:w-auto text-white border-white/30 hover:bg-white/10 hover:border-white"
+                  >
+                    Private Design Consultation
+                  </Button>
+                </Link>
+              </div>
+
+              {/* Architectural Value Badges */}
+              <div className="mt-14 pt-8 border-t border-white/15 grid grid-cols-2 sm:grid-cols-3 gap-6 text-xs text-white/80 font-light">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
+                  <span>Roman Travertine & French Oak</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-accent shrink-0" />
+                  <span>Bespoke Custom Proportions</span>
+                </div>
+                <div className="hidden sm:flex items-center gap-2">
+                  <Hammer className="w-4 h-4 text-accent shrink-0" />
+                  <span>Heirloom Joinery by Master Artisans</span>
+                </div>
+              </div>
+            </div>
+          </Container>
+        </section>
+
+        {/* ================================================================= */}
+        {/* 2. BRAND MANIFESTO & ARCHITECTURAL PILLARS                        */}
+        {/* ================================================================= */}
+        <section aria-label="Brand Philosophy" className="py-20 sm:py-28 bg-surface-subtle border-b border-border">
+          <Container size="xl">
+            <div className="max-w-3xl mx-auto text-center mb-16 sm:mb-20">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-accent mb-3 block">
+                The Philosophy of {brand.name}
+              </span>
+              <h2 className="text-3xl sm:text-4xl md:text-5xl font-normal font-heading text-primary tracking-tight leading-tight">
+                Sanctuary as an Art Form
+              </h2>
+              <p className="mt-5 text-sm sm:text-base text-text-muted leading-relaxed font-light">
+                We reject disposable trends and hurried manufacturing. Every piece in our collection is an architectural study in balance, permanence, and authentic materiality—designed to anchor your space with serene presence.
               </p>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
-              <span className="text-xs px-3.5 py-1.5 rounded-badge bg-surface-subtle border border-border text-text-main font-mono">
-                Brand: {brand.name}
-              </span>
-            </div>
-          </div>
-        </Container>
 
-        {/* 16. Breadcrumb Component */}
-        <Container size="2xl">
-          <div className="p-6 bg-surface border border-border rounded-card">
-            <p className="text-[11px] font-medium uppercase tracking-widest text-text-muted mb-3">
-              16. Breadcrumb Component
-            </p>
-            <Breadcrumb
-              items={[
-                { label: "Furnishings", href: "/collections" },
-                { label: "Living Sanctuaries", href: "/collections/living" },
-                { label: "Travertine Coffee Tables", isCurrent: true },
-              ]}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-12">
+              <div className="p-8 bg-surface rounded-card border border-border shadow-card flex flex-col justify-between">
+                <div>
+                  <div className="w-10 h-10 rounded-btn bg-surface-subtle border border-border flex items-center justify-center text-accent mb-6">
+                    <span className="font-heading text-lg font-medium">01</span>
+                  </div>
+                  <h3 className="text-lg font-heading text-primary mb-2">
+                    Honesty in Materials
+                  </h3>
+                  <p className="text-xs sm:text-sm text-text-muted leading-relaxed font-light">
+                    We select raw Italian travertine with natural open fissures, FSC-certified solid oak, and unlacquered bronze that patinas gracefully over decades.
+                  </p>
+                </div>
+                <div className="pt-6 mt-6 border-t border-border/50 text-[11px] uppercase tracking-widest text-accent font-medium">
+                  Zero Synthetic Composites
+                </div>
+              </div>
+
+              <div className="p-8 bg-surface rounded-card border border-border shadow-card flex flex-col justify-between">
+                <div>
+                  <div className="w-10 h-10 rounded-btn bg-surface-subtle border border-border flex items-center justify-center text-accent mb-6">
+                    <span className="font-heading text-lg font-medium">02</span>
+                  </div>
+                  <h3 className="text-lg font-heading text-primary mb-2">
+                    Architectural Proportions
+                  </h3>
+                  <p className="text-xs sm:text-sm text-text-muted leading-relaxed font-light">
+                    Every curve and shadow line is mathematically calibrated. Low-slung profiles open vertical volume, allowing room architecture to breathe.
+                  </p>
+                </div>
+                <div className="pt-6 mt-6 border-t border-border/50 text-[11px] uppercase tracking-widest text-accent font-medium">
+                  Calibrated Negative Space
+                </div>
+              </div>
+
+              <div className="p-8 bg-surface rounded-card border border-border shadow-card flex flex-col justify-between">
+                <div>
+                  <div className="w-10 h-10 rounded-btn bg-surface-subtle border border-border flex items-center justify-center text-accent mb-6">
+                    <span className="font-heading text-lg font-medium">03</span>
+                  </div>
+                  <h3 className="text-lg font-heading text-primary mb-2">
+                    Heirloom Permanence
+                  </h3>
+                  <p className="text-xs sm:text-sm text-text-muted leading-relaxed font-light">
+                    Crafted in small batch editions across northern Italy and France. Hand-mortised joinery and structural integrity warranted for a lifetime of daily living.
+                  </p>
+                </div>
+                <div className="pt-6 mt-6 border-t border-border/50 text-[11px] uppercase tracking-widest text-accent font-medium">
+                  Generational Guarantee
+                </div>
+              </div>
+            </div>
+          </Container>
+        </section>
+
+        {/* ================================================================= */}
+        {/* 3. SHOP BY SPACE / CATEGORY SECTION                               */}
+        {/* ================================================================= */}
+        <section aria-label="Curated Spaces" className="py-20 sm:py-28 bg-surface">
+          <Container size="2xl">
+            <SectionHeading
+              eyebrow="Architectural Spaces"
+              title="Curated by Living Sanctuaries"
+              description="Explore hand-curated categories sculpted to define harmonious residential environments."
+              action={
+                <Link href="/collections/all">
+                  <Button variant="outline" size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                    View All Spaces
+                  </Button>
+                </Link>
+              }
             />
-          </div>
-        </Container>
 
-        {/* 9. Reusable Buttons & 15. Price Display */}
-        <Container size="2xl">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            {/* Buttons Showcase */}
-            <div className="p-8 bg-surface border border-border rounded-card shadow-card space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {MOCK_CATEGORIES.map((category) => (
+                <CategoryCard
+                  key={category.id}
+                  category={category}
+                  aspectRatio="portrait"
+                />
+              ))}
+            </div>
+          </Container>
+        </section>
+
+        {/* ================================================================= */}
+        {/* 4. FEATURED FURNITURE PRODUCTS WITH INTERACTIVE TABS              */}
+        {/* ================================================================= */}
+        <section
+          id="collection-section"
+          aria-label="Featured Collection"
+          className="py-20 sm:py-28 bg-background border-t border-border scroll-mt-24"
+        >
+          <Container size="2xl">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
               <div>
-                <h3 className="text-lg font-heading text-primary">
-                  9. Reusable Buttons
-                </h3>
-                <p className="text-xs text-text-muted font-light mt-1">
-                  Variants, loading states, and responsive luxury button sizing.
+                <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-accent mb-2.5 block">
+                  The Curated Index
+                </span>
+                <h2 className="text-3xl sm:text-4xl md:text-5xl font-normal font-heading text-primary tracking-tight">
+                  Featured Artifacts
+                </h2>
+                <p className="mt-3 text-sm sm:text-base text-text-muted font-light max-w-lg">
+                  Each piece is handcrafted in limited runs. Select finish, scale, and stone selection.
                 </p>
               </div>
 
-              <div className="flex flex-wrap gap-3 items-center">
-                <Button variant="primary">Primary</Button>
-                <Button variant="secondary">Secondary</Button>
-                <Button variant="outline">Outline</Button>
-                <Button variant="accent">Accent</Button>
-                <Button variant="ghost">Ghost</Button>
-              </div>
-
-              <div className="flex flex-wrap gap-3 items-center pt-2 border-t border-border/60">
-                <Button variant="primary" size="sm">Small</Button>
-                <Button variant="primary" size="md">Medium</Button>
-                <Button variant="primary" size="lg" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
-                  Large with Icon
-                </Button>
-                <Button variant="primary" isLoading>Loading</Button>
+              {/* Interactive Category Filter Pills */}
+              <div className="flex flex-wrap gap-2">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setActiveCategoryFilter(cat)}
+                    className={`px-4 py-2 text-xs uppercase tracking-widest font-medium rounded-badge transition-all ${
+                      activeCategoryFilter === cat
+                        ? "bg-primary text-primary-foreground shadow-subtle"
+                        : "bg-surface border border-border text-text-muted hover:text-primary hover:border-text-muted"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Price Display Showcase */}
-            <div className="p-8 bg-surface border border-border rounded-card shadow-card space-y-6">
-              <div>
-                <h3 className="text-lg font-heading text-primary">
-                  15. Price Display
-                </h3>
-                <p className="text-xs text-text-muted font-light mt-1">
-                  Currency formatting, original price strikethroughs, and discount badges.
+            {/* Product Cards Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-8">
+              {filteredProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onAddToCart={(p) => handleAddToCart(p, 1)}
+                  onQuickView={handleQuickView}
+                />
+              ))}
+            </div>
+          </Container>
+        </section>
+
+        {/* ================================================================= */}
+        {/* 5. EDITORIAL / MATERIALITY MONOGRAPH FEATURE                      */}
+        {/* ================================================================= */}
+        <section
+          aria-label="Materiality Monograph"
+          className="py-20 sm:py-28 bg-surface-subtle border-y border-border overflow-hidden"
+        >
+          <Container size="2xl">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+              {/* Left Column: Architectural Imagery */}
+              <div className="lg:col-span-7 relative">
+                <div className="relative aspect-[16/11] w-full rounded-card overflow-hidden shadow-elevated border border-border">
+                  <Image
+                    src="https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1600&q=85"
+                    alt="Close-up of honed Italian travertine coffee table with sculptural vase and morning sunlight"
+                    fill
+                    sizes="(max-width: 1024px) 100vw, 60vw"
+                    className="object-cover object-center"
+                  />
+                  <div className="absolute top-4 left-4 px-3 py-1 bg-primary/90 text-primary-foreground text-[10px] uppercase tracking-widest font-semibold rounded-btn backdrop-blur-sm">
+                    Monograph 04 • Tivoli Travertine
+                  </div>
+                </div>
+
+                {/* Overlapping Floating Inset Image */}
+                <div className="hidden sm:block absolute -bottom-8 -right-8 w-52 h-64 rounded-card overflow-hidden shadow-elevated border-4 border-surface">
+                  <Image
+                    src="https://images.unsplash.com/photo-1586023492125-27b2c045efd7?auto=format&fit=crop&w=600&q=80"
+                    alt="Detail of artisan hand-beveling stone edge"
+                    fill
+                    className="object-cover"
+                  />
+                </div>
+              </div>
+
+              {/* Right Column: Editorial Craft Story */}
+              <div className="lg:col-span-5 space-y-6 lg:pl-6">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-accent block mb-2">
+                    Material Focus
+                  </span>
+                  <h2 className="text-3xl sm:text-4xl font-normal font-heading text-primary tracking-tight leading-tight">
+                    Quarried in Tivoli. <br />
+                    <span className="italic font-light">Honed by Hand.</span>
+                  </h2>
+                </div>
+
+                <p className="text-sm sm:text-base text-text-muted leading-relaxed font-light">
+                  Formed over millennia by mineral spring deposits, Roman travertine carries organic porosity and geological veining that makes each tabletop an unrepeatable work of sculpture.
+                </p>
+
+                <div className="space-y-3 pt-2">
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-text-main font-light">
+                      <strong>Hand-beveled bullnose edging:</strong> Smooth tactile transitions designed for intimate living spaces.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-text-main font-light">
+                      <strong>Breathable matte sealant:</strong> Preserves authentic organic texture while resisting daily spills.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-text-main font-light">
+                      <strong>Vein-matched monolithic pedestals:</strong> Balanced architectural stability without visible hardware.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-4 flex flex-wrap gap-4 items-center">
+                  <Link href="/stories/travertine-monograph">
+                    <Button variant="primary" size="md" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                      Read the Material Monograph
+                    </Button>
+                  </Link>
+                  <span className="text-xs text-text-muted italic">
+                    Reading time: 4 min
+                  </span>
+                </div>
+              </div>
+            </div>
+          </Container>
+        </section>
+
+        {/* ================================================================= */}
+        {/* 6. ARCHITECTURAL TRADE & BESPOKE COMMISSION BANNER                */}
+        {/* ================================================================= */}
+        <section aria-label="Trade Program" className="py-20 sm:py-24 bg-primary text-primary-foreground">
+          <Container size="xl">
+            <div className="flex flex-col lg:flex-row items-center justify-between gap-10">
+              <div className="max-w-2xl text-center lg:text-left">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-badge bg-white/10 border border-white/20 mb-4">
+                  <Box className="w-3.5 h-3.5 text-accent" />
+                  <span className="text-[10px] uppercase tracking-widest text-accent font-semibold">
+                    Architects & Interior Designers
+                  </span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl md:text-4xl font-normal font-heading text-white tracking-tight">
+                  Complimentary Material Swatch Box
+                </h2>
+                <p className="mt-3 text-sm text-primary-foreground/80 font-light leading-relaxed">
+                  Experience our tactile stone samples, hand-dyed bouclés, and smoked oak finishes in your own studio lighting before commissioning your space.
                 </p>
               </div>
 
-              <div className="space-y-4">
-                <div className="flex items-center justify-between p-3 bg-surface-subtle rounded-btn">
-                  <span className="text-xs text-text-muted">Standard Price (Small):</span>
-                  <Price price={850} size="sm" />
-                </div>
-                <div className="flex items-center justify-between p-3 bg-surface-subtle rounded-btn">
-                  <span className="text-xs text-text-muted">Sale Price with Discount (Medium):</span>
-                  <Price price={1850} originalPrice={2100} size="md" />
-                </div>
-                <div className="flex items-center justify-between p-3 bg-surface-subtle rounded-btn">
-                  <span className="text-xs text-text-muted">Luxury Heading Price (Large):</span>
-                  <Price price={2650} originalPrice={2950} size="lg" />
-                </div>
+              <div className="flex flex-col sm:flex-row gap-3 shrink-0">
+                <Link href="/trade">
+                  <Button
+                    variant="accent"
+                    size="lg"
+                    rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                    className="w-full sm:w-auto"
+                  >
+                    Request Sample Box
+                  </Button>
+                </Link>
+                <Link href="/concierge">
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full sm:w-auto text-white border-white/30 hover:bg-white/10 hover:border-white"
+                  >
+                    Speak to Concierge
+                  </Button>
+                </Link>
               </div>
             </div>
-          </div>
-        </Container>
+          </Container>
+        </section>
 
-        {/* 11. Section Heading & 14. Category Cards */}
-        <Container size="2xl">
-          <SectionHeading
-            eyebrow="Architectural Spaces"
-            title="14. Category Cards"
-            description="Curated collections showcasing subtle hover transitions, imagery aspect ratios, and architectural styling."
-            action={
-              <Button variant="outline" size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
-                View All Categories
-              </Button>
-            }
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {MOCK_CATEGORIES.map((category) => (
-              <CategoryCard
-                key={category.id}
-                category={category}
-                aspectRatio="portrait"
-              />
-            ))}
-          </div>
-        </Container>
-
-        {/* 11. Section Heading, 12. Product Card & 13. Product Grid */}
-        <Container size="2xl">
-          <SectionHeading
-            eyebrow="Curated Artifacts"
-            title="12 & 13. Product Card & Grid"
-            description="Interactive product cards with secondary image hover swap, wishlist toggle, quick add-to-bag, and color indicators."
-            action={
-              <Button variant="ghost" size="sm" leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}>
-                Filter Collection (4)
-              </Button>
-            }
-          />
-
-          <ProductGrid
-            products={MOCK_PRODUCTS}
-            columns={4}
-            onAddToCart={handleAddToCart}
-            onQuickView={handleQuickView}
-          />
-        </Container>
-
-        {/* 18. Newsletter Section */}
-        <Newsletter />
+        {/* ================================================================= */}
+        {/* 7. NEWSLETTER SECTION                                             */}
+        {/* ================================================================= */}
+        <Newsletter
+          eyebrow="Private Client Circle"
+          title="Inspiration for Considered Living"
+          description="Receive private invitations to seasonal previews, design monographs, and bespoke commission openings."
+        />
       </main>
 
-      {/* 17. Footer */}
+      {/* ================================================================= */}
+      {/* 8. COMPLETE FOOTER                                                */}
+      {/* ================================================================= */}
       <Footer />
+
+      {/* ================================================================= */}
+      {/* QUICK VIEW INTERACTIVE MODAL                                      */}
+      {/* ================================================================= */}
+      <QuickViewModal
+        product={selectedProductForQuickView}
+        isOpen={isQuickViewOpen}
+        onClose={() => {
+          setIsQuickViewOpen(false);
+          setSelectedProductForQuickView(null);
+        }}
+        onAddToCart={handleAddToCart}
+      />
     </div>
   );
 }
