@@ -1,169 +1,206 @@
 "use client";
 
-import Image from "next/image";
+import React, { useState } from "react";
+import {
+  Header,
+  Footer,
+  Newsletter,
+  Container,
+  SectionHeading,
+  Button,
+  Price,
+  Breadcrumb,
+  ProductGrid,
+  CategoryCard,
+} from "@/components";
+import { MOCK_CATEGORIES, MOCK_PRODUCTS } from "@/lib/mock-data";
+import { Product } from "@/types/product.types";
+import { ArrowRight, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useTheme } from "@/theme";
 
 export default function Home() {
-  const { brand, colors } = useTheme();
+  const { brand } = useTheme();
+  const [cartCount, setCartCount] = useState(2);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const handleAddToCart = (product: Product) => {
+    setCartCount((prev) => prev + 1);
+    setToastMessage(`Added "${product.name}" to cart`);
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleQuickView = (product: Product) => {
+    setToastMessage(`Quick view opened for: ${product.name}`);
+    setTimeout(() => setToastMessage(null), 3000);
+  };
 
   return (
-    <main className="flex-1 min-h-screen bg-background text-text-main">
-      {/* Design System Header / Brand Bar */}
-      <header className="border-b border-border bg-surface/80 backdrop-blur-sm sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Image
-              src={brand.logos.primary}
-              alt={brand.logos.alt}
-              width={brand.logos.width || 180}
-              height={brand.logos.height || 36}
-              priority
-              className="h-8 w-auto object-contain"
+    <div className="min-h-screen flex flex-col bg-background text-text-main">
+      {/* 1. Announcement Bar & 2. Header (with 3. DesktopNav, 4. MobileNav, 5. Logo, 6. Search, 7. Account, 8. Cart) */}
+      <Header cartCount={cartCount} />
+
+      {/* Floating Interactive Toast */}
+      {toastMessage && (
+        <aside
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-card bg-primary text-primary-foreground text-xs shadow-elevated border border-border/20 flex items-center gap-2 animate-fadeIn"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+          <span>{toastMessage}</span>
+        </aside>
+      )}
+
+      <main className="flex-1 py-10 sm:py-16 space-y-16 sm:space-y-24">
+        {/* Component Showcase Intro Banner */}
+        <Container size="2xl">
+          <div className="p-8 sm:p-12 rounded-card bg-surface border border-border shadow-card flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-accent">
+                Component Preview & Design System Catalog
+              </span>
+              <h1 className="text-3xl sm:text-4xl font-normal font-heading text-primary mt-2">
+                Shared E-Commerce Architecture
+              </h1>
+              <p className="text-sm text-text-muted font-light max-w-xl mt-2">
+                All 18 reusable components connected strictly through universal theme tokens and semantic Tailwind classes.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="text-xs px-3.5 py-1.5 rounded-badge bg-surface-subtle border border-border text-text-main font-mono">
+                Brand: {brand.name}
+              </span>
+            </div>
+          </div>
+        </Container>
+
+        {/* 16. Breadcrumb Component */}
+        <Container size="2xl">
+          <div className="p-6 bg-surface border border-border rounded-card">
+            <p className="text-[11px] font-medium uppercase tracking-widest text-text-muted mb-3">
+              16. Breadcrumb Component
+            </p>
+            <Breadcrumb
+              items={[
+                { label: "Furnishings", href: "/collections" },
+                { label: "Living Sanctuaries", href: "/collections/living" },
+                { label: "Travertine Coffee Tables", isCurrent: true },
+              ]}
             />
           </div>
-          <span className="text-xs uppercase tracking-widest text-text-muted font-medium border border-border px-3 py-1 rounded-badge">
-            Design System Active • {brand.name}
-          </span>
-        </div>
-      </header>
+        </Container>
 
-      {/* Hero Intro */}
-      <section className="max-w-6xl mx-auto px-6 py-16 sm:py-24">
-        <div className="max-w-2xl">
-          <p className="text-xs font-semibold tracking-widest uppercase text-accent mb-3">
-            {brand.tagline}
-          </p>
-          <h1 className="text-4xl sm:text-5xl font-normal tracking-tight text-primary font-heading leading-tight mb-6">
-            Universal E-Commerce Design System
-          </h1>
-          <p className="text-base sm:text-lg text-text-muted leading-relaxed font-light mb-8">
-            {brand.description}
-          </p>
-
-          <div className="flex flex-wrap gap-4">
-            <button
-              type="button"
-              className="px-6 py-3 bg-primary text-primary-foreground text-xs uppercase tracking-widest font-medium rounded-btn hover:bg-primary-hover transition-colors shadow-subtle"
-            >
-              Primary Action
-            </button>
-            <button
-              type="button"
-              className="px-6 py-3 bg-surface border border-border text-primary text-xs uppercase tracking-widest font-medium rounded-btn hover:border-border-hover hover:bg-surface-subtle transition-colors"
-            >
-              Secondary Action
-            </button>
-            <button
-              type="button"
-              className="px-6 py-3 bg-accent text-accent-foreground text-xs uppercase tracking-widest font-medium rounded-btn hover:bg-accent-hover transition-colors"
-            >
-              Accent Highlight
-            </button>
-          </div>
-        </div>
-
-        {/* Semantic Color Tokens Preview */}
-        <div className="mt-20 pt-12 border-t border-border">
-          <div className="flex items-center justify-between mb-8">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-heading text-primary">
-                Semantic Color System
-              </h2>
-              <p className="text-xs text-text-muted mt-1">
-                Rendered strictly through CSS variables & Tailwind semantic tokens. Zero hardcoded colors.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-            <div className="p-4 bg-surface border border-border rounded-card shadow-card">
-              <div className="h-14 rounded-btn bg-primary mb-3 shadow-subtle" />
-              <p className="text-xs font-semibold text-text-main">Primary</p>
-              <p className="text-[11px] text-text-muted font-mono">{colors.primary}</p>
-            </div>
-
-            <div className="p-4 bg-surface border border-border rounded-card shadow-card">
-              <div className="h-14 rounded-btn bg-secondary mb-3 shadow-subtle" />
-              <p className="text-xs font-semibold text-text-main">Secondary</p>
-              <p className="text-[11px] text-text-muted font-mono">{colors.secondary}</p>
-            </div>
-
-            <div className="p-4 bg-surface border border-border rounded-card shadow-card">
-              <div className="h-14 rounded-btn bg-accent mb-3 shadow-subtle" />
-              <p className="text-xs font-semibold text-text-main">Accent</p>
-              <p className="text-[11px] text-text-muted font-mono">{colors.accent}</p>
-            </div>
-
-            <div className="p-4 bg-surface border border-border rounded-card shadow-card">
-              <div className="h-14 rounded-btn bg-background border border-border mb-3" />
-              <p className="text-xs font-semibold text-text-main">Background</p>
-              <p className="text-[11px] text-text-muted font-mono">{colors.background}</p>
-            </div>
-
-            <div className="p-4 bg-surface border border-border rounded-card shadow-card">
-              <div className="h-14 rounded-btn bg-surface-subtle border border-border mb-3" />
-              <p className="text-xs font-semibold text-text-main">Surface Subtle</p>
-              <p className="text-[11px] text-text-muted font-mono">{colors.surfaceSubtle}</p>
-            </div>
-
-            <div className="p-4 bg-surface border border-border rounded-card shadow-card">
-              <div className="h-14 rounded-btn bg-border mb-3" />
-              <p className="text-xs font-semibold text-text-main">Border</p>
-              <p className="text-[11px] text-text-muted font-mono">{colors.border}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* UI Structure & Brand Info Card */}
-        <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="p-6 bg-surface border border-border rounded-card shadow-card">
-            <h3 className="text-sm font-semibold tracking-wide uppercase text-accent mb-2">
-              Brand Identity
-            </h3>
-            <p className="text-lg font-heading text-primary mb-1">{brand.name}</p>
-            <p className="text-xs text-text-muted mb-4">{brand.legalName}</p>
-            <div className="text-xs text-text-muted space-y-1">
-              <p><span className="text-text-main font-medium">Concierge:</span> {brand.contact.email}</p>
-              <p><span className="text-text-main font-medium">Phone:</span> {brand.contact.phone}</p>
-              <p><span className="text-text-main font-medium">Studio:</span> {brand.contact.address.city}, {brand.contact.address.state}</p>
-            </div>
-          </div>
-
-          <div className="p-6 bg-surface border border-border rounded-card shadow-card">
-            <h3 className="text-sm font-semibold tracking-wide uppercase text-accent mb-2">
-              Typography System
-            </h3>
-            <p className="text-lg font-heading text-primary mb-1">Playfair Display & Plus Jakarta Sans</p>
-            <p className="text-xs text-text-muted mb-4">Serif architectural headings paired with clean grotesque sans.</p>
-            <div className="space-y-2">
-              <p className="text-xl font-heading text-primary">Sample Heading</p>
-              <p className="text-xs text-text-muted leading-relaxed">
-                Minimalist luxury furniture curated for modern living sanctuaries.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-6 bg-surface border border-border rounded-card shadow-card">
-            <h3 className="text-sm font-semibold tracking-wide uppercase text-accent mb-2">
-              Status Feedback
-            </h3>
-            <div className="space-y-3 pt-2">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="w-2.5 h-2.5 rounded-full bg-success" />
-                <span className="text-text-main font-medium">Success: Sage Green</span>
+        {/* 9. Reusable Buttons & 15. Price Display */}
+        <Container size="2xl">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* Buttons Showcase */}
+            <div className="p-8 bg-surface border border-border rounded-card shadow-card space-y-6">
+              <div>
+                <h3 className="text-lg font-heading text-primary">
+                  9. Reusable Buttons
+                </h3>
+                <p className="text-xs text-text-muted font-light mt-1">
+                  Variants, loading states, and responsive luxury button sizing.
+                </p>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="w-2.5 h-2.5 rounded-full bg-warning" />
-                <span className="text-text-main font-medium">Warning: Warm Amber</span>
+
+              <div className="flex flex-wrap gap-3 items-center">
+                <Button variant="primary">Primary</Button>
+                <Button variant="secondary">Secondary</Button>
+                <Button variant="outline">Outline</Button>
+                <Button variant="accent">Accent</Button>
+                <Button variant="ghost">Ghost</Button>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="w-2.5 h-2.5 rounded-full bg-error" />
-                <span className="text-text-main font-medium">Error: Muted Terracotta</span>
+
+              <div className="flex flex-wrap gap-3 items-center pt-2 border-t border-border/60">
+                <Button variant="primary" size="sm">Small</Button>
+                <Button variant="primary" size="md">Medium</Button>
+                <Button variant="primary" size="lg" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                  Large with Icon
+                </Button>
+                <Button variant="primary" isLoading>Loading</Button>
+              </div>
+            </div>
+
+            {/* Price Display Showcase */}
+            <div className="p-8 bg-surface border border-border rounded-card shadow-card space-y-6">
+              <div>
+                <h3 className="text-lg font-heading text-primary">
+                  15. Price Display
+                </h3>
+                <p className="text-xs text-text-muted font-light mt-1">
+                  Currency formatting, original price strikethroughs, and discount badges.
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex items-center justify-between p-3 bg-surface-subtle rounded-btn">
+                  <span className="text-xs text-text-muted">Standard Price (Small):</span>
+                  <Price price={850} size="sm" />
+                </div>
+                <div className="flex items-center justify-between p-3 bg-surface-subtle rounded-btn">
+                  <span className="text-xs text-text-muted">Sale Price with Discount (Medium):</span>
+                  <Price price={1850} originalPrice={2100} size="md" />
+                </div>
+                <div className="flex items-center justify-between p-3 bg-surface-subtle rounded-btn">
+                  <span className="text-xs text-text-muted">Luxury Heading Price (Large):</span>
+                  <Price price={2650} originalPrice={2950} size="lg" />
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
-    </main>
+        </Container>
+
+        {/* 11. Section Heading & 14. Category Cards */}
+        <Container size="2xl">
+          <SectionHeading
+            eyebrow="Architectural Spaces"
+            title="14. Category Cards"
+            description="Curated collections showcasing subtle hover transitions, imagery aspect ratios, and architectural styling."
+            action={
+              <Button variant="outline" size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                View All Categories
+              </Button>
+            }
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {MOCK_CATEGORIES.map((category) => (
+              <CategoryCard
+                key={category.id}
+                category={category}
+                aspectRatio="portrait"
+              />
+            ))}
+          </div>
+        </Container>
+
+        {/* 11. Section Heading, 12. Product Card & 13. Product Grid */}
+        <Container size="2xl">
+          <SectionHeading
+            eyebrow="Curated Artifacts"
+            title="12 & 13. Product Card & Grid"
+            description="Interactive product cards with secondary image hover swap, wishlist toggle, quick add-to-bag, and color indicators."
+            action={
+              <Button variant="ghost" size="sm" leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}>
+                Filter Collection (4)
+              </Button>
+            }
+          />
+
+          <ProductGrid
+            products={MOCK_PRODUCTS}
+            columns={4}
+            onAddToCart={handleAddToCart}
+            onQuickView={handleQuickView}
+          />
+        </Container>
+
+        {/* 18. Newsletter Section */}
+        <Newsletter />
+      </main>
+
+      {/* 17. Footer */}
+      <Footer />
+    </div>
   );
 }
