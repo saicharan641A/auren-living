@@ -26,12 +26,13 @@ import {
   Box,
 } from "lucide-react";
 import { useTheme } from "@/theme";
+import { useCartStore } from "@/store/cart.store";
 
 export default function Home() {
   const { brand } = useTheme();
+  const addItem = useCartStore((state) => state.addItem);
 
   // Interactive UI State
-  const [cartCount, setCartCount] = useState(2);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selectedProductForQuickView, setSelectedProductForQuickView] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
@@ -45,7 +46,7 @@ export default function Home() {
   };
 
   const handleAddToCart = (product: Product, quantity = 1, selectedColor?: string) => {
-    setCartCount((prev) => prev + quantity);
+    addItem(product, quantity, selectedColor);
     const colorNotice = selectedColor ? ` (${selectedColor})` : "";
     showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
   };
@@ -69,7 +70,6 @@ export default function Home() {
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
       {/* 1. Announcement Bar & 2. Header */}
       <Header
-        cartCount={cartCount}
         announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
       />
 

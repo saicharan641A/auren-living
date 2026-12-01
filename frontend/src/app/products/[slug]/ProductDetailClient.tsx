@@ -28,6 +28,7 @@ import {
   Clock,
   Share2,
 } from "lucide-react";
+import { useCartStore } from "@/store/cart.store";
 
 export interface ProductDetailClientProps {
   product: Product;
@@ -38,6 +39,8 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
   product,
   relatedProducts,
 }) => {
+  const addItem = useCartStore((state) => state.addItem);
+
   // Gallery state
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
 
@@ -51,8 +54,7 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
   // Accordion state (first one open by default)
   const [openAccordion, setOpenAccordion] = useState<string | null>("materials");
 
-  // Cart & Toast state
-  const [cartCount, setCartCount] = useState(2);
+  // Toast state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Quick View state for related products
@@ -67,13 +69,13 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
   };
 
   const handleAddToCart = () => {
-    setCartCount((prev) => prev + quantity);
+    addItem(product, quantity, selectedColor);
     const colorNotice = selectedColor ? ` (${selectedColor})` : "";
     showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
   };
 
   const handleRelatedAddToCart = (p: Product) => {
-    setCartCount((prev) => prev + 1);
+    addItem(p, 1);
     showToast(`Added 1× "${p.name}" to Sanctuary Bag`);
   };
 
@@ -97,7 +99,6 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
       {/* Header */}
       <Header
-        cartCount={cartCount}
         announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
       />
 
@@ -563,7 +564,7 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
           setQuickViewProduct(null);
         }}
         onAddToCart={(p, q, c) => {
-          setCartCount((prev) => prev + q);
+          addItem(p, q, c);
           const colorNotice = c ? ` (${c})` : "";
           showToast(`Added ${q}× "${p.name}${colorNotice}" to Sanctuary Bag`);
         }}

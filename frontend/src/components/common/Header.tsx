@@ -12,6 +12,7 @@ import { CartButton } from "./CartButton";
 import { NavItem } from "@/types/navigation.types";
 import { MOCK_NAVIGATION } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
+import { useCartStore, useHasHydrated, getCartItemCount } from "@/store/cart.store";
 
 export interface HeaderProps {
   navItems?: NavItem[];
@@ -23,13 +24,22 @@ export interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   navItems = MOCK_NAVIGATION,
-  cartCount = 2,
+  cartCount,
   showAnnouncement = true,
   announcementText,
   className,
 }) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const hasHydrated = useHasHydrated();
+  const items = useCartStore((state) => state.items);
+
+  const resolvedCartCount =
+    cartCount !== undefined
+      ? cartCount
+      : hasHydrated
+      ? getCartItemCount(items)
+      : 0;
 
   return (
     <>
@@ -79,7 +89,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               <AccountButton />
 
-              <CartButton itemCount={cartCount} />
+              <CartButton itemCount={resolvedCartCount} />
             </div>
           </div>
         </div>

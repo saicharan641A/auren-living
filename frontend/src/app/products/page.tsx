@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Check,
 } from "lucide-react";
+import { useCartStore } from "@/store/cart.store";
 
 type SortOption = "featured" | "price-asc" | "price-desc" | "rating" | "newest";
 
@@ -33,6 +34,8 @@ export default function ProductsPage({
   initialCategory,
   initialSort = "featured",
 }: ShopPageProps) {
+  const addItem = useCartStore((state) => state.addItem);
+
   // Filter States
   const [selectedCategory, setSelectedCategory] = useState<string>(
     initialCategory || "All"
@@ -48,7 +51,6 @@ export default function ProductsPage({
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
 
   // Cart & Wishlist Interaction States
-  const [cartCount, setCartCount] = useState(2);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
@@ -61,7 +63,7 @@ export default function ProductsPage({
   };
 
   const handleAddToCart = (product: Product, quantity = 1, selectedColor?: string) => {
-    setCartCount((prev) => prev + quantity);
+    addItem(product, quantity, selectedColor);
     const colorNotice = selectedColor ? ` (${selectedColor})` : "";
     showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
   };
@@ -201,7 +203,6 @@ export default function ProductsPage({
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
       {/* Header */}
       <Header
-        cartCount={cartCount}
         announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
       />
 

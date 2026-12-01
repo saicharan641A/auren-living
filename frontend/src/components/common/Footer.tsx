@@ -87,6 +87,11 @@ export const Footer: React.FC<FooterProps> = ({ copyrightYear = 2026, className 
             </h3>
             <ul className="space-y-2 text-xs text-primary-foreground/70">
               <li>
+                <Link href="/contact" className="hover:text-primary-foreground transition-colors">
+                  Contact Us
+                </Link>
+              </li>
+              <li>
                 <Link href="/concierge" className="hover:text-primary-foreground transition-colors">
                   Private Concierge
                 </Link>
