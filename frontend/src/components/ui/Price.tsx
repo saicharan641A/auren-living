@@ -1,10 +1,14 @@
+"use client";
+
 import React from "react";
 import { formatCurrency, cn } from "@/lib/utils";
+import { useTheme } from "@/theme";
 
 export interface PriceProps {
   price: number;
   originalPrice?: number;
   currency?: string;
+  locale?: string;
   size?: "sm" | "md" | "lg";
   className?: string;
 }
@@ -30,10 +34,15 @@ const sizeClasses = {
 export const Price: React.FC<PriceProps> = ({
   price,
   originalPrice,
-  currency = "USD",
+  currency,
+  locale,
   size = "md",
   className,
 }) => {
+  const { commerce } = useTheme();
+  const resolvedCurrency = currency || commerce.currency.code;
+  const resolvedLocale = locale || commerce.currency.locale;
+
   const hasDiscount = originalPrice !== undefined && originalPrice > price;
   const discountPercent = hasDiscount
     ? Math.round(((originalPrice - price) / originalPrice) * 100)
@@ -44,13 +53,13 @@ export const Price: React.FC<PriceProps> = ({
   return (
     <div className={cn("inline-flex items-baseline gap-2 flex-wrap", className)}>
       <span className={cn("text-primary", currentSize.current)}>
-        {formatCurrency(price, currency)}
+        {formatCurrency(price, resolvedCurrency, resolvedLocale)}
       </span>
 
       {hasDiscount && (
         <>
           <span className={cn("text-text-muted line-through", currentSize.original)}>
-            {formatCurrency(originalPrice, currency)}
+            {formatCurrency(originalPrice, resolvedCurrency, resolvedLocale)}
           </span>
           <span className={cn("font-medium uppercase tracking-wider text-accent bg-accent/10 rounded-badge", currentSize.badge)}>
             Save {discountPercent}%
@@ -60,3 +69,4 @@ export const Price: React.FC<PriceProps> = ({
     </div>
   );
 };
+

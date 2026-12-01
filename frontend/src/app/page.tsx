@@ -69,9 +69,7 @@ export default function Home() {
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
       {/* 1. Announcement Bar & 2. Header */}
-      <Header
-        announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
-      />
+      <Header />
 
       {/* Floating Interactive Toast Feedback */}
       {toastMessage && (

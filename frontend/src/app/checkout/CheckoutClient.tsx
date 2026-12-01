@@ -19,7 +19,7 @@ import {
   getCartSubtotal,
   getCartSavings,
   getCartItemCount,
-  calculateShippingEstimate,
+  calculateTaxEstimate,
   CartItem,
 } from "@/store/cart.store";
 import { formatCurrency, cn } from "@/lib/utils";
@@ -28,8 +28,8 @@ import {
   Lock,
   Truck,
   CreditCard,
-  Building2,
-  FileText,
+  Banknote,
+  Smartphone,
   CheckCircle2,
   AlertCircle,
   ArrowLeft,
@@ -44,85 +44,56 @@ import {
 } from "lucide-react";
 
 // ---------------------------------------------------------------------------
-// Zod Validation Schema
+// Zod Validation Schema (Indian Checkout Standards)
 // ---------------------------------------------------------------------------
-const checkoutSchema = z
-  .object({
-    // Customer Details
-    firstName: z.string().trim().min(2, "First name must be at least 2 characters"),
-    lastName: z.string().trim().min(2, "Last name must be at least 2 characters"),
-    studioName: z.string().trim().optional(),
+const INDIAN_MOBILE_REGEX = /^(?:\+91|91|0)?[6-9]\d{9}$/;
+const INDIAN_PIN_REGEX = /^[1-9]\d{5}$/;
 
-    // Contact
-    email: z.string().trim().email("Please enter a valid email address"),
-    phone: z
-      .string()
-      .trim()
-      .refine(
-        (val) => val.replace(/\D/g, "").length >= 10,
-        "Please enter a valid phone number (minimum 10 digits)"
-      ),
+const checkoutSchema = z.object({
+  // Customer Details
+  firstName: z.string().trim().min(2, "First name must be at least 2 characters"),
+  lastName: z.string().trim().min(2, "Last name must be at least 2 characters"),
+  studioName: z.string().trim().optional(),
 
-    // Shipping Address
-    addressLine1: z.string().trim().min(5, "Street address is required"),
-    addressLine2: z.string().trim().optional(),
-    city: z.string().trim().min(2, "City is required"),
-    state: z.string().trim().min(2, "State or province is required"),
-    postalCode: z.string().trim().min(4, "Valid postal / ZIP code is required"),
-    country: z.string().trim().min(2, "Country is required"),
+  // Contact
+  email: z.string().trim().email("Please enter a valid email address"),
+  phone: z
+    .string()
+    .trim()
+    .refine(
+      (val) => INDIAN_MOBILE_REGEX.test(val.replace(/[\s()-]/g, "")),
+      "Enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210)"
+    ),
 
-    // Delivery Information
-    deliveryTier: z.enum(["white-glove", "expedited", "studio-pickup"]),
-    deliveryWindow: z.enum(["morning", "afternoon", "saturday"]),
-    deliveryNotes: z.string().trim().max(300, "Keep access notes under 300 characters").optional(),
+  // Shipping Address (India)
+  addressLine1: z.string().trim().min(5, "Street address is required"),
+  addressLine2: z.string().trim().optional(),
+  city: z.string().trim().min(2, "City is required"),
+  state: z.string().trim().min(2, "State is required"),
+  postalCode: z
+    .string()
+    .trim()
+    .refine(
+      (val) => INDIAN_PIN_REGEX.test(val.replace(/\s+/g, "")),
+      "Enter a valid 6-digit Indian PIN code (e.g. 560001)"
+    ),
+  country: z.literal("India"),
 
-    // Payment Method (Frontend Simulation Only)
-    paymentMethod: z.enum(["card", "wire", "concierge"]),
-    cardholderName: z.string().trim().optional(),
-    cardNumber: z.string().trim().optional(),
-    cardExpiry: z.string().trim().optional(),
-    cardCvc: z.string().trim().optional(),
-    poReference: z.string().trim().optional(),
-    acceptTerms: z.boolean().refine((val) => val === true, {
-      message: "Please confirm you have reviewed the delivery and reservation terms",
-    }),
-  })
-  .superRefine((data, ctx) => {
-    if (data.paymentMethod === "card") {
-      if (!data.cardholderName || data.cardholderName.trim().length < 2) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["cardholderName"],
-          message: "Cardholder name is required",
-        });
-      }
+  // Delivery Information
+  deliveryTier: z.enum(["white-glove", "expedited", "studio-pickup"]),
+  deliveryWindow: z.enum(["morning", "afternoon", "saturday"]),
+  deliveryNotes: z
+    .string()
+    .trim()
+    .max(300, "Keep access notes under 300 characters")
+    .optional(),
 
-      const digits = (data.cardNumber || "").replace(/\s+/g, "");
-      if (!/^\d{13,19}$/.test(digits)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["cardNumber"],
-          message: "Enter a valid 13–19 digit card number",
-        });
-      }
-
-      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(data.cardExpiry || "")) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["cardExpiry"],
-          message: "Use MM/YY format",
-        });
-      }
-
-      if (!/^\d{3,4}$/.test(data.cardCvc || "")) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["cardCvc"],
-          message: "Enter 3 or 4 digits",
-        });
-      }
-    }
-  });
+  // Payment Method (Frontend Preview Only — No Real Gateway or Card Storage)
+  paymentMethod: z.enum(["cod", "card", "upi"]),
+  acceptTerms: z.boolean().refine((val) => val === true, {
+    message: "Please confirm you have reviewed the delivery and reservation terms",
+  }),
+});
 
 type CheckoutFormValues = z.infer<typeof checkoutSchema>;
 
@@ -132,59 +103,28 @@ interface OrderConfirmationSnapshot {
   itemCount: number;
   subtotal: number;
   savings: number;
-  deliveryFee: number;
+  deliveryFee: number | null;
   deliveryLabel: string;
-  tax: number;
+  deliveryPendingLabel: string;
+  taxAmount: number | null;
+  taxLabel: string;
+  taxPendingLabel: string;
+  hasPendingCharges: boolean;
   total: number;
   customer: CheckoutFormValues;
 }
 
 const DELIVERY_WINDOWS: Record<CheckoutFormValues["deliveryWindow"], string> = {
-  morning: "Weekday Morning (9:00 AM – 12:00 PM)",
-  afternoon: "Weekday Afternoon (12:00 PM – 5:00 PM)",
-  saturday: "Saturday Appointment (10:00 AM – 2:00 PM)",
+  morning: "Weekday Morning (9:00 AM – 12:00 PM IST)",
+  afternoon: "Weekday Afternoon (12:00 PM – 5:00 PM IST)",
+  saturday: "Saturday Appointment (10:00 AM – 2:00 PM IST)",
 };
 
 const PAYMENT_LABELS: Record<CheckoutFormValues["paymentMethod"], string> = {
-  card: "Credit / Debit Card (Simulated)",
-  wire: "Architectural Wire / ACH Transfer",
-  concierge: "Client Concierge Trade Invoice",
+  cod: "Cash on Delivery (COD)",
+  card: "Card (Gateway Integration Pending)",
+  upi: "UPI (Gateway Integration Pending)",
 };
-
-const TAX_RATE = 0.0825;
-
-function getDeliveryOptions(subtotal: number) {
-  const baseShipping = calculateShippingEstimate(subtotal);
-  return [
-    {
-      id: "white-glove" as const,
-      title: "White-Glove Room-of-Choice Installation",
-      eta: "3–5 Business Days",
-      description:
-        "Two-person architectural team places, levels, assembles, and removes all crating.",
-      fee: baseShipping.amount,
-      isFree: baseShipping.isFree,
-    },
-    {
-      id: "expedited" as const,
-      title: "Priority Climate-Controlled Express",
-      eta: "1–2 Business Days",
-      description:
-        "Dedicated priority transit with morning dispatch appointment and full assembly.",
-      fee: baseShipping.isFree ? 145 : 320,
-      isFree: false,
-    },
-    {
-      id: "studio-pickup" as const,
-      title: "Gallery Flagship Collection (San Francisco)",
-      eta: "Ready in 48 Hours",
-      description:
-        "Collect directly from our Design Boulevard warehouse with complimentary loading.",
-      fee: 0,
-      isFree: true,
-    },
-  ];
-}
 
 function CheckoutSkeleton() {
   return (
@@ -226,7 +166,7 @@ const inputBaseClass =
   "w-full px-3.5 py-2.5 bg-background border rounded-input text-xs sm:text-sm text-primary placeholder:text-text-muted/55 focus:outline-none focus:ring-1 transition-colors";
 
 export const CheckoutClient: React.FC = () => {
-  const { brand } = useTheme();
+  const { brand, commerce } = useTheme();
   const hasHydrated = useHasHydrated();
 
   const items = useCartStore((state) => state.items);
@@ -237,11 +177,13 @@ export const CheckoutClient: React.FC = () => {
   const [orderConfirmation, setOrderConfirmation] =
     useState<OrderConfirmationSnapshot | null>(null);
 
+  const formatPrice = (amount: number) =>
+    formatCurrency(amount, commerce.currency.code, commerce.currency.locale);
+
   const {
     register,
     handleSubmit,
     control,
-    setValue,
     formState: { errors, submitCount },
   } = useForm<CheckoutFormValues>({
     resolver: zodResolver(checkoutSchema),
@@ -257,16 +199,11 @@ export const CheckoutClient: React.FC = () => {
       city: "",
       state: "",
       postalCode: "",
-      country: "United States",
+      country: "India",
       deliveryTier: "white-glove",
       deliveryWindow: "morning",
       deliveryNotes: "",
-      paymentMethod: "card",
-      cardholderName: "",
-      cardNumber: "",
-      cardExpiry: "",
-      cardCvc: "",
-      poReference: "",
+      paymentMethod: "cod",
       acceptTerms: false,
     },
   });
@@ -278,30 +215,30 @@ export const CheckoutClient: React.FC = () => {
   const savings = getCartSavings(items);
   const itemCount = getCartItemCount(items);
 
-  const deliveryOptions = getDeliveryOptions(subtotal);
+  const deliveryOptions = commerce.deliveryTiers;
   const activeDeliveryOption =
     deliveryOptions.find((opt) => opt.id === selectedDeliveryTier) ||
     deliveryOptions[0];
 
-  const deliveryFee = items.length > 0 ? activeDeliveryOption.fee : 0;
-  const estimatedTax = Math.round(subtotal * TAX_RATE);
-  const orderTotal = subtotal + deliveryFee + estimatedTax;
+  const taxEstimate = calculateTaxEstimate(subtotal, commerce);
+
+  const deliveryFee =
+    items.length > 0 && activeDeliveryOption.fee !== null
+      ? activeDeliveryOption.fee
+      : null;
+
+  const isDeliveryPending =
+    items.length > 0 && activeDeliveryOption.fee === null;
+  const isTaxPending = !taxEstimate.isConfigured || taxEstimate.amount === null;
+  const hasPendingCharges = isDeliveryPending || isTaxPending;
+
+  const orderTotal =
+    subtotal +
+    (deliveryFee !== null ? deliveryFee : 0) +
+    (taxEstimate.amount !== null ? taxEstimate.amount : 0);
 
   const hasValidationErrors =
     submitCount > 0 && Object.keys(errors).length > 0;
-
-  const formatCardNumberInput = (raw: string) => {
-    const digitsOnly = raw.replace(/\D/g, "").slice(0, 16);
-    return digitsOnly.replace(/(\d{4})(?=\d)/g, "$1 ");
-  };
-
-  const formatExpiryInput = (raw: string) => {
-    const digitsOnly = raw.replace(/\D/g, "").slice(0, 4);
-    if (digitsOnly.length >= 3) {
-      return `${digitsOnly.slice(0, 2)}/${digitsOnly.slice(2)}`;
-    }
-    return digitsOnly;
-  };
 
   const onSubmit = async (data: CheckoutFormValues) => {
     setSubmissionError(null);
@@ -318,7 +255,8 @@ export const CheckoutClient: React.FC = () => {
     // Local-only interactive delay — no backend calls or payment gateways
     await new Promise((resolve) => setTimeout(resolve, 900));
 
-    const referenceDigits = 1000 + ((itemCount * 731 + Math.round(orderTotal)) % 9000);
+    const referenceDigits =
+      1000 + ((itemCount * 731 + Math.round(orderTotal)) % 9000);
     const snapshot: OrderConfirmationSnapshot = {
       orderReference: `AUR-2026-${referenceDigits}`,
       items: [...items],
@@ -327,7 +265,11 @@ export const CheckoutClient: React.FC = () => {
       savings,
       deliveryFee,
       deliveryLabel: activeDeliveryOption.title,
-      tax: estimatedTax,
+      deliveryPendingLabel: activeDeliveryOption.pendingLabel,
+      taxAmount: taxEstimate.amount,
+      taxLabel: taxEstimate.label,
+      taxPendingLabel: taxEstimate.pendingLabel,
+      hasPendingCharges,
       total: orderTotal,
       customer: data,
     };
@@ -349,7 +291,7 @@ export const CheckoutClient: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
-      <Header announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500" />
+      <Header />
 
       <main className="flex-1 py-8 sm:py-12">
         <Container size="2xl">
@@ -392,7 +334,7 @@ export const CheckoutClient: React.FC = () => {
                     Thank You, {orderConfirmation.customer.firstName}
                   </h1>
                   <p className="text-xs sm:text-sm text-text-muted font-light max-w-lg mx-auto leading-relaxed">
-                    Your {brand.name} summary has been recorded locally for{" "}
+                    Your {brand.name} preview summary has been recorded locally for{" "}
                     <strong className="font-medium text-primary">
                       {orderConfirmation.customer.email}
                     </strong>
@@ -431,7 +373,7 @@ export const CheckoutClient: React.FC = () => {
                       : ""}
                     <br />
                     {orderConfirmation.customer.city},{" "}
-                    {orderConfirmation.customer.state}{" "}
+                    {orderConfirmation.customer.state} –{" "}
                     {orderConfirmation.customer.postalCode}
                     <br />
                     {orderConfirmation.customer.country}
@@ -468,20 +410,9 @@ export const CheckoutClient: React.FC = () => {
                   <p className="font-medium text-primary text-sm">
                     {PAYMENT_LABELS[orderConfirmation.customer.paymentMethod]}
                   </p>
-                  {orderConfirmation.customer.paymentMethod === "card" &&
-                    orderConfirmation.customer.cardNumber && (
-                      <p className="text-text-muted">
-                        Card ending in{" "}
-                        {orderConfirmation.customer.cardNumber
-                          .replace(/\s+/g, "")
-                          .slice(-4)}
-                      </p>
-                    )}
-                  {orderConfirmation.customer.poReference && (
-                    <p className="text-text-muted">
-                      Ref: {orderConfirmation.customer.poReference}
-                    </p>
-                  )}
+                  <p className="text-text-muted font-light">
+                    Payment processing will connect upon backend integration.
+                  </p>
                   <p className="text-text-muted flex items-center gap-1.5 pt-1">
                     <Mail className="w-3 h-3 text-accent" />
                     <span>{orderConfirmation.customer.email}</span>
@@ -496,7 +427,9 @@ export const CheckoutClient: React.FC = () => {
                     Reserved Furnishings ({orderConfirmation.itemCount})
                   </h2>
                   <span className="text-xs uppercase tracking-widest text-text-muted">
-                    Simulated Summary
+                    {orderConfirmation.hasPendingCharges
+                      ? "Provisional Summary"
+                      : "Confirmed Summary"}
                   </span>
                 </div>
 
@@ -527,7 +460,7 @@ export const CheckoutClient: React.FC = () => {
                         </p>
                       </div>
                       <p className="text-sm font-medium text-primary shrink-0">
-                        {formatCurrency(item.price * item.quantity)}
+                        {formatPrice(item.price * item.quantity)}
                       </p>
                     </li>
                   ))}
@@ -537,32 +470,52 @@ export const CheckoutClient: React.FC = () => {
                   <div className="flex justify-between text-text-muted">
                     <dt>Subtotal</dt>
                     <dd className="font-medium text-primary">
-                      {formatCurrency(orderConfirmation.subtotal)}
+                      {formatPrice(orderConfirmation.subtotal)}
                     </dd>
                   </div>
                   <div className="flex justify-between text-text-muted">
                     <dt>Delivery ({orderConfirmation.deliveryLabel})</dt>
                     <dd className="font-medium text-primary">
-                      {orderConfirmation.deliveryFee === 0
-                        ? "Complimentary"
-                        : formatCurrency(orderConfirmation.deliveryFee)}
+                      {orderConfirmation.deliveryFee === null ? (
+                        <span className="italic text-text-muted font-normal">
+                          {orderConfirmation.deliveryPendingLabel}
+                        </span>
+                      ) : orderConfirmation.deliveryFee === 0 ? (
+                        <span className="text-success">Complimentary</span>
+                      ) : (
+                        formatPrice(orderConfirmation.deliveryFee)
+                      )}
                     </dd>
                   </div>
                   <div className="flex justify-between text-text-muted">
-                    <dt>Estimated Tax (8.25% Demo)</dt>
+                    <dt>{orderConfirmation.taxLabel}</dt>
                     <dd className="font-medium text-primary">
-                      {formatCurrency(orderConfirmation.tax)}
+                      {orderConfirmation.taxAmount !== null ? (
+                        formatPrice(orderConfirmation.taxAmount)
+                      ) : (
+                        <span className="italic text-text-muted font-normal">
+                          {orderConfirmation.taxPendingLabel}
+                        </span>
+                      )}
                     </dd>
                   </div>
                   <div className="pt-3 border-t border-border flex justify-between items-baseline">
                     <dt className="text-sm uppercase tracking-widest font-semibold text-primary">
-                      Total Reserved
+                      {orderConfirmation.hasPendingCharges
+                        ? "Provisional Total"
+                        : "Total Reserved"}
                     </dt>
                     <dd className="text-2xl font-heading text-primary">
-                      {formatCurrency(orderConfirmation.total)}
+                      {formatPrice(orderConfirmation.total)}
                     </dd>
                   </div>
                 </dl>
+
+                {orderConfirmation.hasPendingCharges && (
+                  <p className="p-3 bg-surface-subtle/70 border border-border rounded-card text-[11px] text-text-muted font-light leading-relaxed">
+                    Applicable GST and delivery charges are pending business approval. This provisional figure is not final until rates are configured.
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
@@ -633,7 +586,7 @@ export const CheckoutClient: React.FC = () => {
                     Architectural Concierge Checkout • {brand.name}
                   </span>
                   <h1 className="text-3xl sm:text-4xl font-normal font-heading text-primary tracking-tight">
-                    Delivery & Reservation
+                    Delivery &amp; Reservation
                   </h1>
                 </div>
                 <Link
@@ -667,12 +620,12 @@ export const CheckoutClient: React.FC = () => {
               <form
                 onSubmit={handleSubmit(onSubmit, onInvalid)}
                 noValidate
-                className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
+                className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
               >
                 {/* --------------------------------------------------------- */}
                 {/* LEFT COLUMN: FORM SECTIONS (7 COLS)                       */}
                 {/* --------------------------------------------------------- */}
-                <div className="lg:col-span-7 space-y-6">
+                <div className="w-full min-w-0 lg:col-span-7 space-y-6">
                   {/* 1. CUSTOMER DETAILS + EMAIL & PHONE */}
                   <section
                     aria-labelledby="checkout-customer-heading"
@@ -687,7 +640,7 @@ export const CheckoutClient: React.FC = () => {
                           id="checkout-customer-heading"
                           className="text-xl font-normal font-heading text-primary mt-0.5"
                         >
-                          Client & Contact Information
+                          Client &amp; Contact Information
                         </h2>
                       </div>
                       <span className="text-[11px] text-text-muted">
@@ -708,7 +661,7 @@ export const CheckoutClient: React.FC = () => {
                           id="firstName"
                           type="text"
                           autoComplete="given-name"
-                          placeholder="Clara"
+                          placeholder="Aarav"
                           aria-invalid={!!errors.firstName}
                           aria-describedby={
                             errors.firstName ? "firstName-error" : undefined
@@ -743,7 +696,7 @@ export const CheckoutClient: React.FC = () => {
                           id="lastName"
                           type="text"
                           autoComplete="family-name"
-                          placeholder="Vance"
+                          placeholder="Mehta"
                           aria-invalid={!!errors.lastName}
                           aria-describedby={
                             errors.lastName ? "lastName-error" : undefined
@@ -779,7 +732,7 @@ export const CheckoutClient: React.FC = () => {
                         id="studioName"
                         type="text"
                         autoComplete="organization"
-                        placeholder="Studio Atelier North"
+                        placeholder="Atelier South"
                         {...register("studioName")}
                         className={cn(
                           inputBaseClass,
@@ -801,7 +754,7 @@ export const CheckoutClient: React.FC = () => {
                           id="email"
                           type="email"
                           autoComplete="email"
-                          placeholder="clara@atelier.com"
+                          placeholder="aarav@atelier.in"
                           aria-invalid={!!errors.email}
                           aria-describedby={
                             errors.email ? "email-error" : undefined
@@ -824,19 +777,19 @@ export const CheckoutClient: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Phone */}
+                      {/* Indian Mobile Number */}
                       <div className="space-y-1.5">
                         <label
                           htmlFor="phone"
                           className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
                         >
-                          Phone (For Courier Scheduling) *
+                          Mobile Number (India) *
                         </label>
                         <input
                           id="phone"
                           type="tel"
                           autoComplete="tel"
-                          placeholder="+1 (415) 555-0192"
+                          placeholder="+91 98765 43210"
                           aria-invalid={!!errors.phone}
                           aria-describedby={
                             errors.phone ? "phone-error" : undefined
@@ -861,7 +814,7 @@ export const CheckoutClient: React.FC = () => {
                     </div>
                   </section>
 
-                  {/* 2. SHIPPING ADDRESS */}
+                  {/* 2. SHIPPING ADDRESS (INDIA) */}
                   <section
                     aria-labelledby="checkout-shipping-heading"
                     className="p-6 sm:p-7 bg-surface border border-border rounded-card shadow-subtle space-y-5"
@@ -885,13 +838,13 @@ export const CheckoutClient: React.FC = () => {
                           htmlFor="addressLine1"
                           className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
                         >
-                          Street Address *
+                          Street Address / Building *
                         </label>
                         <input
                           id="addressLine1"
                           type="text"
                           autoComplete="street-address"
-                          placeholder="420 Design Boulevard"
+                          placeholder="14 Lavelle Road, Shanthala Nagar"
                           aria-invalid={!!errors.addressLine1}
                           aria-describedby={
                             errors.addressLine1
@@ -916,19 +869,19 @@ export const CheckoutClient: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Apt / Suite */}
+                      {/* Apt / Floor / Landmark */}
                       <div className="space-y-1.5">
                         <label
                           htmlFor="addressLine2"
                           className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
                         >
-                          Apartment, Suite, or Floor (Optional)
+                          Apartment, Floor, or Landmark (Optional)
                         </label>
                         <input
                           id="addressLine2"
                           type="text"
                           autoComplete="address-line2"
-                          placeholder="Penthouse B / Freight Elevator Access"
+                          placeholder="Apartment 4B / Service Lift Access"
                           {...register("addressLine2")}
                           className={cn(
                             inputBaseClass,
@@ -950,7 +903,7 @@ export const CheckoutClient: React.FC = () => {
                             id="city"
                             type="text"
                             autoComplete="address-level2"
-                            placeholder="San Francisco"
+                            placeholder="Bengaluru"
                             aria-invalid={!!errors.city}
                             {...register("city")}
                             className={cn(
@@ -973,13 +926,13 @@ export const CheckoutClient: React.FC = () => {
                             htmlFor="state"
                             className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
                           >
-                            State / Region *
+                            State / UT *
                           </label>
                           <input
                             id="state"
                             type="text"
                             autoComplete="address-level1"
-                            placeholder="CA"
+                            placeholder="Karnataka"
                             aria-invalid={!!errors.state}
                             {...register("state")}
                             className={cn(
@@ -996,19 +949,21 @@ export const CheckoutClient: React.FC = () => {
                           )}
                         </div>
 
-                        {/* Postal Code */}
+                        {/* 6-digit Indian PIN Code */}
                         <div className="space-y-1.5">
                           <label
                             htmlFor="postalCode"
                             className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
                           >
-                            Postal Code *
+                            PIN Code *
                           </label>
                           <input
                             id="postalCode"
                             type="text"
+                            inputMode="numeric"
+                            maxLength={6}
                             autoComplete="postal-code"
-                            placeholder="94103"
+                            placeholder="560001"
                             aria-invalid={!!errors.postalCode}
                             {...register("postalCode")}
                             className={cn(
@@ -1026,7 +981,7 @@ export const CheckoutClient: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Country */}
+                      {/* Country (India) */}
                       <div className="space-y-1.5">
                         <label
                           htmlFor="country"
@@ -1040,16 +995,10 @@ export const CheckoutClient: React.FC = () => {
                           {...register("country")}
                           className={cn(
                             inputBaseClass,
-                            "border-border focus:border-accent focus:ring-accent cursor-pointer"
+                            "border-border focus:border-accent focus:ring-accent bg-surface-subtle/40"
                           )}
                         >
-                          <option value="United States">United States</option>
-                          <option value="Canada">Canada</option>
-                          <option value="United Kingdom">United Kingdom</option>
-                          <option value="France">France</option>
-                          <option value="Italy">Italy</option>
-                          <option value="Germany">Germany</option>
-                          <option value="Australia">Australia</option>
+                          <option value="India">India</option>
                         </select>
                       </div>
                     </div>
@@ -1060,20 +1009,31 @@ export const CheckoutClient: React.FC = () => {
                     aria-labelledby="checkout-delivery-heading"
                     className="p-6 sm:p-7 bg-surface border border-border rounded-card shadow-subtle space-y-5"
                   >
-                    <div className="pb-3 border-b border-border/70">
-                      <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent block">
-                        Step 03
-                      </span>
-                      <h2
-                        id="checkout-delivery-heading"
-                        className="text-xl font-normal font-heading text-primary mt-0.5"
-                      >
-                        Delivery Information
-                      </h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border/70">
+                      <div>
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent block">
+                          Step 03
+                        </span>
+                        <h2
+                          id="checkout-delivery-heading"
+                          className="text-xl font-normal font-heading text-primary mt-0.5"
+                        >
+                          Delivery Information
+                        </h2>
+                      </div>
+                      {!commerce.shipping.isConfigured && (
+                        <span className="text-[10px] uppercase tracking-wider font-medium px-2.5 py-1 rounded-badge bg-surface-subtle border border-border text-text-muted">
+                          Charges Pending Approval
+                        </span>
+                      )}
                     </div>
 
                     {/* Delivery Tier Radio Cards */}
-                    <div className="space-y-3" role="radiogroup" aria-label="Delivery Tier">
+                    <div
+                      className="space-y-3"
+                      role="radiogroup"
+                      aria-label="Delivery Tier"
+                    >
                       {deliveryOptions.map((option) => {
                         const isSelected = selectedDeliveryTier === option.id;
                         return (
@@ -1102,16 +1062,20 @@ export const CheckoutClient: React.FC = () => {
                                     "text-xs font-semibold",
                                     option.fee === 0
                                       ? "text-success"
+                                      : option.fee === null
+                                      ? "text-text-muted italic font-normal"
                                       : "text-primary"
                                   )}
                                 >
-                                  {option.fee === 0
+                                  {option.fee === null
+                                    ? option.pendingLabel
+                                    : option.fee === 0
                                     ? "Complimentary"
-                                    : formatCurrency(option.fee)}
+                                    : formatPrice(option.fee)}
                                 </span>
                               </div>
                               <p className="text-[11px] font-medium text-accent mt-0.5">
-                                Estimated Dispatch: {option.eta}
+                                {option.eta}
                               </p>
                               <p className="text-xs text-text-muted font-light mt-1 leading-relaxed">
                                 {option.description}
@@ -1141,13 +1105,13 @@ export const CheckoutClient: React.FC = () => {
                           )}
                         >
                           <option value="morning">
-                            Weekday Morning (9 AM – 12 PM)
+                            Weekday Morning (9 AM – 12 PM IST)
                           </option>
                           <option value="afternoon">
-                            Weekday Afternoon (12 PM – 5 PM)
+                            Weekday Afternoon (12 PM – 5 PM IST)
                           </option>
                           <option value="saturday">
-                            Saturday Appointment (10 AM – 2 PM)
+                            Saturday Appointment (10 AM – 2 PM IST)
                           </option>
                         </select>
                       </div>
@@ -1157,12 +1121,12 @@ export const CheckoutClient: React.FC = () => {
                           htmlFor="deliveryNotes"
                           className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
                         >
-                          Elevator / Stairwell Notes (Optional)
+                          Service Lift / Society Access Notes (Optional)
                         </label>
                         <input
                           id="deliveryNotes"
                           type="text"
-                          placeholder="Service elevator dimensions, gate code..."
+                          placeholder="Service lift dimensions, society gate entry..."
                           {...register("deliveryNotes")}
                           className={cn(
                             inputBaseClass,
@@ -1180,7 +1144,7 @@ export const CheckoutClient: React.FC = () => {
                     </div>
                   </section>
 
-                  {/* 4. PAYMENT METHOD INTERFACE (LOCAL SIMULATION ONLY) */}
+                  {/* 4. PAYMENT METHOD INTERFACE (COD / CARD / UPI — NO REAL PROCESSING) */}
                   <section
                     aria-labelledby="checkout-payment-heading"
                     className="p-6 sm:p-7 bg-surface border border-border rounded-card shadow-subtle space-y-5"
@@ -1199,7 +1163,7 @@ export const CheckoutClient: React.FC = () => {
                       </div>
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-badge bg-surface-subtle border border-border text-[10px] uppercase tracking-wider text-text-muted font-medium">
                         <Lock className="w-3 h-3 text-accent" />
-                        Frontend UI Simulation
+                        Preview Selection Only
                       </span>
                     </div>
 
@@ -1211,22 +1175,22 @@ export const CheckoutClient: React.FC = () => {
                     >
                       {[
                         {
+                          id: "cod" as const,
+                          label: "Cash on Delivery (COD)",
+                          sub: "Pay at Delivery",
+                          icon: Banknote,
+                        },
+                        {
                           id: "card" as const,
-                          label: "Credit / Debit Card",
-                          sub: "Instant Reservation",
+                          label: "Card",
+                          sub: "Credit / Debit Card",
                           icon: CreditCard,
                         },
                         {
-                          id: "wire" as const,
-                          label: "Wire / ACH Transfer",
-                          sub: "Private Banking",
-                          icon: Building2,
-                        },
-                        {
-                          id: "concierge" as const,
-                          label: "Trade Invoice",
-                          sub: "Net 15 Architectural",
-                          icon: FileText,
+                          id: "upi" as const,
+                          label: "UPI",
+                          sub: "Instant UPI Apps",
+                          icon: Smartphone,
                         },
                       ].map((method) => {
                         const Icon = method.icon;
@@ -1266,203 +1230,37 @@ export const CheckoutClient: React.FC = () => {
                       })}
                     </div>
 
-                    {/* Conditional Payment Details Panel */}
+                    {/* Payment Method Description Panels (Zero Card Data Collection) */}
+                    {selectedPaymentMethod === "cod" && (
+                      <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-2 text-xs text-text-muted animate-fadeIn">
+                        <p className="font-medium text-primary">
+                          Cash on Delivery (COD)
+                        </p>
+                        <p className="font-light leading-relaxed">
+                          Settle your balance at your doorstep upon delivery inspection. COD eligibility and any applicable order limits will be confirmed once live order processing is enabled.
+                        </p>
+                      </div>
+                    )}
+
                     {selectedPaymentMethod === "card" && (
-                      <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-4 animate-fadeIn">
-                        <p className="text-[11px] text-text-muted leading-relaxed">
-                          Demo card interface only — no payment gateway is connected and no card data leaves your browser.
+                      <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-2 text-xs text-text-muted animate-fadeIn">
+                        <p className="font-medium text-primary">
+                          Credit or Debit Card (Visa / Mastercard / RuPay)
                         </p>
-
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="cardholderName"
-                            className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
-                          >
-                            Name on Card *
-                          </label>
-                          <input
-                            id="cardholderName"
-                            type="text"
-                            placeholder="Clara Vance"
-                            aria-invalid={!!errors.cardholderName}
-                            {...register("cardholderName")}
-                            className={cn(
-                              inputBaseClass,
-                              errors.cardholderName
-                                ? "border-error focus:border-error focus:ring-error"
-                                : "border-border focus:border-accent focus:ring-accent"
-                            )}
-                          />
-                          {errors.cardholderName && (
-                            <p className="text-[11px] text-error font-medium">
-                              {errors.cardholderName.message}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                          <div className="sm:col-span-6 space-y-1.5">
-                            <label
-                              htmlFor="cardNumber"
-                              className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
-                            >
-                              Card Number *
-                            </label>
-                            <input
-                              id="cardNumber"
-                              type="text"
-                              inputMode="numeric"
-                              placeholder="4242 4242 4242 4242"
-                              aria-invalid={!!errors.cardNumber}
-                              {...register("cardNumber", {
-                                onChange: (e) => {
-                                  setValue(
-                                    "cardNumber",
-                                    formatCardNumberInput(e.target.value),
-                                    { shouldValidate: submitCount > 0 }
-                                  );
-                                },
-                              })}
-                              className={cn(
-                                inputBaseClass,
-                                "font-mono",
-                                errors.cardNumber
-                                  ? "border-error focus:border-error focus:ring-error"
-                                  : "border-border focus:border-accent focus:ring-accent"
-                              )}
-                            />
-                            {errors.cardNumber && (
-                              <p className="text-[11px] text-error font-medium">
-                                {errors.cardNumber.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="sm:col-span-3 space-y-1.5">
-                            <label
-                              htmlFor="cardExpiry"
-                              className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
-                            >
-                              Expiry *
-                            </label>
-                            <input
-                              id="cardExpiry"
-                              type="text"
-                              inputMode="numeric"
-                              placeholder="08/29"
-                              aria-invalid={!!errors.cardExpiry}
-                              {...register("cardExpiry", {
-                                onChange: (e) => {
-                                  setValue(
-                                    "cardExpiry",
-                                    formatExpiryInput(e.target.value),
-                                    { shouldValidate: submitCount > 0 }
-                                  );
-                                },
-                              })}
-                              className={cn(
-                                inputBaseClass,
-                                "font-mono",
-                                errors.cardExpiry
-                                  ? "border-error focus:border-error focus:ring-error"
-                                  : "border-border focus:border-accent focus:ring-accent"
-                              )}
-                            />
-                            {errors.cardExpiry && (
-                              <p className="text-[11px] text-error font-medium">
-                                {errors.cardExpiry.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="sm:col-span-3 space-y-1.5">
-                            <label
-                              htmlFor="cardCvc"
-                              className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
-                            >
-                              CVC *
-                            </label>
-                            <input
-                              id="cardCvc"
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={4}
-                              placeholder="482"
-                              aria-invalid={!!errors.cardCvc}
-                              {...register("cardCvc")}
-                              className={cn(
-                                inputBaseClass,
-                                "font-mono",
-                                errors.cardCvc
-                                  ? "border-error focus:border-error focus:ring-error"
-                                  : "border-border focus:border-accent focus:ring-accent"
-                              )}
-                            />
-                            {errors.cardCvc && (
-                              <p className="text-[11px] text-error font-medium">
-                                {errors.cardCvc.message}
-                              </p>
-                            )}
-                          </div>
-                        </div>
+                        <p className="font-light leading-relaxed">
+                          Card authorization will be processed securely through our payment gateway when backend checkout is connected. No card numbers or security details are collected or stored on this preview.
+                        </p>
                       </div>
                     )}
 
-                    {selectedPaymentMethod === "wire" && (
-                      <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-3 text-xs text-text-muted animate-fadeIn">
+                    {selectedPaymentMethod === "upi" && (
+                      <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-2 text-xs text-text-muted animate-fadeIn">
                         <p className="font-medium text-primary">
-                          Architectural Private Bank Transfer
+                          UPI Instant Payment (GPay / PhonePe / Paytm / BHIM)
                         </p>
                         <p className="font-light leading-relaxed">
-                          Upon submitting this preview reservation, wire instructions and a formal proforma invoice will be prepared for your accounting studio. Inventory is held locally in your preview summary.
+                          An encrypted UPI collect or QR prompt will open via our payment gateway once backend integration is connected. No UPI credentials are collected or stored here.
                         </p>
-                        <div className="space-y-1.5 pt-1">
-                          <label
-                            htmlFor="poReferenceWire"
-                            className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
-                          >
-                            Internal PO / Project Reference (Optional)
-                          </label>
-                          <input
-                            id="poReferenceWire"
-                            type="text"
-                            placeholder="PRJ-MARIN-2026"
-                            {...register("poReference")}
-                            className={cn(
-                              inputBaseClass,
-                              "border-border focus:border-accent focus:ring-accent"
-                            )}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedPaymentMethod === "concierge" && (
-                      <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-3 text-xs text-text-muted animate-fadeIn">
-                        <p className="font-medium text-primary">
-                          Trade & Client Concierge Invoice
-                        </p>
-                        <p className="font-light leading-relaxed">
-                          Available to registered interior architects and hospitality partners. Our concierge coordinates payment terms prior to white-glove dispatch.
-                        </p>
-                        <div className="space-y-1.5 pt-1">
-                          <label
-                            htmlFor="poReferenceTrade"
-                            className="block text-[11px] font-medium uppercase tracking-widest text-text-muted"
-                          >
-                            Trade Studio ID or PO Reference (Optional)
-                          </label>
-                          <input
-                            id="poReferenceTrade"
-                            type="text"
-                            placeholder="TRADE-8841"
-                            {...register("poReference")}
-                            className={cn(
-                              inputBaseClass,
-                              "border-border focus:border-accent focus:ring-accent"
-                            )}
-                          />
-                        </div>
                       </div>
                     )}
 
@@ -1476,11 +1274,11 @@ export const CheckoutClient: React.FC = () => {
                           className="mt-0.5 accent-primary rounded cursor-pointer"
                         />
                         <span className="font-light leading-relaxed text-text-muted">
-                          I confirm my shipping details and understand this is a{" "}
+                          I confirm my shipping details and understand that{" "}
                           <strong className="font-medium text-primary">
-                            local frontend preview
+                            GST, delivery charges, and payment processing
                           </strong>{" "}
-                          with no live charge or backend order transmission.
+                          are pending final configuration on this frontend preview.
                         </span>
                       </label>
                       {errors.acceptTerms && (
@@ -1497,7 +1295,7 @@ export const CheckoutClient: React.FC = () => {
                 {/* --------------------------------------------------------- */}
                 <aside
                   aria-label="Checkout Order Summary"
-                  className="lg:col-span-5 lg:sticky lg:top-28"
+                  className="w-full min-w-0 lg:col-span-5 lg:sticky lg:top-28"
                 >
                   <div className="p-6 sm:p-7 bg-surface border border-border rounded-card shadow-card space-y-6">
                     <div className="flex items-baseline justify-between pb-4 border-b border-border">
@@ -1560,7 +1358,7 @@ export const CheckoutClient: React.FC = () => {
                           </div>
 
                           <p className="text-xs sm:text-sm font-medium text-primary shrink-0">
-                            {formatCurrency(item.price * item.quantity)}
+                            {formatPrice(item.price * item.quantity)}
                           </p>
                         </li>
                       ))}
@@ -1571,7 +1369,7 @@ export const CheckoutClient: React.FC = () => {
                       <div className="flex items-center justify-between">
                         <dt className="text-text-muted">Subtotal</dt>
                         <dd className="font-medium text-primary">
-                          {formatCurrency(subtotal)}
+                          {formatPrice(subtotal)}
                         </dd>
                       </div>
 
@@ -1579,7 +1377,7 @@ export const CheckoutClient: React.FC = () => {
                         <div className="flex items-center justify-between text-success">
                           <dt>Collection Savings</dt>
                           <dd className="font-medium">
-                            -{formatCurrency(savings)}
+                            -{formatPrice(savings)}
                           </dd>
                         </div>
                       )}
@@ -1591,35 +1389,52 @@ export const CheckoutClient: React.FC = () => {
                             {activeDeliveryOption.title}
                           </span>
                         </dt>
-                        <dd className="font-medium shrink-0">
-                          {deliveryFee === 0 ? (
+                        <dd className="font-medium shrink-0 text-right">
+                          {deliveryFee === null ? (
+                            <span className="text-xs italic text-text-muted font-normal">
+                              {activeDeliveryOption.pendingLabel}
+                            </span>
+                          ) : deliveryFee === 0 ? (
                             <span className="text-success">Complimentary</span>
                           ) : (
                             <span className="text-primary">
-                              {formatCurrency(deliveryFee)}
+                              {formatPrice(deliveryFee)}
                             </span>
                           )}
                         </dd>
                       </div>
 
-                      <div className="flex items-center justify-between">
-                        <dt className="text-text-muted">
-                          Estimated Tax (8.25% Demo)
-                        </dt>
-                        <dd className="font-medium text-primary">
-                          {formatCurrency(estimatedTax)}
+                      <div className="flex items-start justify-between gap-4">
+                        <dt className="text-text-muted">{taxEstimate.label}</dt>
+                        <dd className="font-medium shrink-0 text-right">
+                          {taxEstimate.isConfigured &&
+                          taxEstimate.amount !== null ? (
+                            <span className="text-primary">
+                              {formatPrice(taxEstimate.amount)}
+                            </span>
+                          ) : (
+                            <span className="text-xs italic text-text-muted font-normal">
+                              {taxEstimate.pendingLabel}
+                            </span>
+                          )}
                         </dd>
                       </div>
 
                       <div className="pt-4 border-t border-border flex items-baseline justify-between">
                         <dt className="text-sm font-semibold uppercase tracking-widest text-primary">
-                          Order Total
+                          {hasPendingCharges ? "Provisional Total" : "Order Total"}
                         </dt>
                         <dd className="text-2xl font-normal font-heading text-primary tracking-tight">
-                          {formatCurrency(orderTotal)}
+                          {formatPrice(orderTotal)}
                         </dd>
                       </div>
                     </dl>
+
+                    {hasPendingCharges && (
+                      <p className="p-3 bg-surface-subtle/70 border border-border rounded-card text-[11px] text-text-muted font-light leading-relaxed">
+                        Tax (GST) and delivery charges are pending business approval. The displayed total is provisional and not final until configured.
+                      </p>
+                    )}
 
                     {/* Submit CTA */}
                     <div className="space-y-3 pt-1">
@@ -1633,7 +1448,7 @@ export const CheckoutClient: React.FC = () => {
                       >
                         {isProcessing
                           ? "Preparing Reservation..."
-                          : `Complete Order (${formatCurrency(orderTotal)})`}
+                          : `Complete Preview Order (${formatPrice(orderTotal)})`}
                       </Button>
 
                       <div className="flex items-center justify-center gap-2 text-[11px] text-text-muted pt-1">

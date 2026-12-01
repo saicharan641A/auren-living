@@ -98,9 +98,7 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
       {/* Header */}
-      <Header
-        announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
-      />
+      <Header />
 
       {/* Floating Toast Notification */}
       {toastMessage && (

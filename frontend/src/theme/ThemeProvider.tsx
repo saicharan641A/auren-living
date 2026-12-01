@@ -13,6 +13,7 @@ interface ThemeContextValue {
   colors: ThemeConfig["colors"];
   typography: ThemeConfig["typography"];
   ui: ThemeConfig["ui"];
+  commerce: ThemeConfig["commerce"];
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -61,6 +62,7 @@ export function ThemeProvider({
       colors: theme.colors,
       typography: theme.typography,
       ui: theme.ui,
+      commerce: theme.commerce,
     };
   }, [theme]);
 
@@ -86,6 +88,7 @@ export function useTheme(): ThemeContextValue {
       colors: activeTheme.colors,
       typography: activeTheme.typography,
       ui: activeTheme.ui,
+      commerce: activeTheme.commerce,
     };
   }
   return context;

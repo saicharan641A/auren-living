@@ -22,6 +22,8 @@ import {
   Check,
 } from "lucide-react";
 import { useCartStore } from "@/store/cart.store";
+import { formatCurrency } from "@/lib/utils";
+import { useTheme } from "@/theme";
 
 type SortOption = "featured" | "price-asc" | "price-desc" | "rating" | "newest";
 
@@ -34,7 +36,20 @@ export default function ProductsPage({
   initialCategory,
   initialSort = "featured",
 }: ShopPageProps) {
+  const { commerce } = useTheme();
   const addItem = useCartStore((state) => state.addItem);
+
+  const priceRangeOptions = useMemo(() => {
+    const { code, locale } = commerce.currency;
+    const fmt = (val: number) => formatCurrency(val, code, locale);
+    return [
+      { id: "all", label: "All Price Points", mobileLabel: "All Prices" },
+      { id: "under-1000", label: `Under ${fmt(1000)}`, mobileLabel: `Under ${fmt(1000)}` },
+      { id: "1000-2000", label: `${fmt(1000)} – ${fmt(2000)}`, mobileLabel: `${fmt(1000)} – ${fmt(2000)}` },
+      { id: "2000-3000", label: `${fmt(2000)} – ${fmt(3000)}`, mobileLabel: `${fmt(2000)} – ${fmt(3000)}` },
+      { id: "over-3000", label: `Over ${fmt(3000)}`, mobileLabel: `Over ${fmt(3000)}` },
+    ];
+  }, [commerce.currency]);
 
   // Filter States
   const [selectedCategory, setSelectedCategory] = useState<string>(
@@ -202,9 +217,7 @@ export default function ProductsPage({
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
       {/* Header */}
-      <Header
-        announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500"
-      />
+      <Header />
 
       {/* Floating Toast */}
       {toastMessage && (
@@ -340,13 +353,8 @@ export default function ProductsPage({
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
                   <span>
                     Price:{" "}
-                    {selectedPriceRange === "under-1000"
-                      ? "Under $1,000"
-                      : selectedPriceRange === "1000-2000"
-                      ? "$1,000 - $2,000"
-                      : selectedPriceRange === "2000-3000"
-                      ? "$2,000 - $3,000"
-                      : "Over $3,000"}
+                    {priceRangeOptions.find((r) => r.id === selectedPriceRange)?.label ||
+                      selectedPriceRange}
                   </span>
                   <button
                     type="button"
@@ -471,13 +479,7 @@ export default function ProductsPage({
                   Price Range
                 </h3>
                 <div className="space-y-1 text-xs">
-                  {[
-                    { id: "all", label: "All Price Points" },
-                    { id: "under-1000", label: "Under $1,000" },
-                    { id: "1000-2000", label: "$1,000 – $2,000" },
-                    { id: "2000-3000", label: "$2,000 – $3,000" },
-                    { id: "over-3000", label: "Over $3,000" },
-                  ].map((range) => (
+                  {priceRangeOptions.map((range) => (
                     <label
                       key={range.id}
                       className="flex items-center gap-2.5 py-1 px-2 rounded-btn cursor-pointer hover:bg-surface-subtle text-text-main"
@@ -662,13 +664,7 @@ export default function ProductsPage({
                     Price Range
                   </h4>
                   <div className="space-y-1.5 text-xs">
-                    {[
-                      { id: "all", label: "All Prices" },
-                      { id: "under-1000", label: "Under $1,000" },
-                      { id: "1000-2000", label: "$1,000 – $2,000" },
-                      { id: "2000-3000", label: "$2,000 – $3,000" },
-                      { id: "over-3000", label: "Over $3,000" },
-                    ].map((range) => (
+                    {priceRangeOptions.map((range) => (
                       <label
                         key={range.id}
                         className="flex items-center gap-2 py-1 cursor-pointer text-text-main"
@@ -680,7 +676,7 @@ export default function ProductsPage({
                           onChange={() => setSelectedPriceRange(range.id)}
                           className="accent-primary"
                         />
-                        <span>{range.label}</span>
+                        <span>{range.mobileLabel}</span>
                       </label>
                     ))}
                   </div>

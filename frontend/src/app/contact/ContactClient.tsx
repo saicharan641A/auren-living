@@ -133,7 +133,7 @@ export const ContactClient: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
-      <Header announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500" />
+      <Header />
 
       <main className="flex-1 py-8 sm:py-12 lg:py-16">
         <Container size="2xl">

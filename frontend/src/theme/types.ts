@@ -162,6 +162,48 @@ export interface UiTokens {
   };
 }
 
+export interface CurrencyConfig {
+  code: string;
+  locale: string;
+  symbol: string;
+  minimumFractionDigits?: number;
+  maximumFractionDigits?: number;
+}
+
+export interface TaxConfig {
+  isConfigured: boolean;
+  label: string;
+  rate: number | null;
+  pendingLabel: string;
+  pendingNote: string;
+}
+
+export interface DeliveryTierConfig {
+  id: "white-glove" | "expedited" | "studio-pickup";
+  title: string;
+  eta: string;
+  description: string;
+  fee: number | null;
+  pendingLabel: string;
+}
+
+export interface ShippingConfig {
+  isConfigured: boolean;
+  freeShippingThreshold: number | null;
+  standardFee: number | null;
+  label: string;
+  pendingLabel: string;
+  pendingNote: string;
+}
+
+export interface CommerceConfig {
+  currency: CurrencyConfig;
+  defaultCountry: string;
+  shipping: ShippingConfig;
+  tax: TaxConfig;
+  deliveryTiers: DeliveryTierConfig[];
+}
+
 export interface ThemeConfig {
   id: string;
   name: string;
@@ -170,4 +212,6 @@ export interface ThemeConfig {
   colors: ColorTokens;
   typography: TypographyTokens;
   ui: UiTokens;
+  commerce: CommerceConfig;
 }
+

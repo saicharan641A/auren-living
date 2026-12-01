@@ -4,10 +4,8 @@ import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { Product } from "@/types/product.types";
-import { ACTIVE_BRAND_ID } from "@/theme/registry";
-
-export const FREE_WHITE_GLOVE_THRESHOLD = 2500;
-export const STANDARD_WHITE_GLOVE_FEE = 185;
+import { ACTIVE_BRAND_ID, activeTheme } from "@/theme/registry";
+import type { CommerceConfig } from "@/theme/types";
 
 export interface CartSelectedColor {
   name: string;
@@ -32,11 +30,23 @@ export interface CartItem {
 }
 
 export interface ShippingEstimate {
-  amount: number;
+  isConfigured: boolean;
+  amount: number | null;
   isFree: boolean;
-  remainingForFree: number;
-  threshold: number;
+  remainingForFree: number | null;
+  threshold: number | null;
   label: string;
+  pendingLabel: string;
+  pendingNote: string;
+}
+
+export interface TaxEstimate {
+  isConfigured: boolean;
+  amount: number | null;
+  rate: number | null;
+  label: string;
+  pendingLabel: string;
+  pendingNote: string;
 }
 
 interface CartState {
@@ -89,33 +99,89 @@ export function getCartItemCount(items: CartItem[]): number {
   return items.reduce((sum, item) => sum + item.quantity, 0);
 }
 
-export function calculateShippingEstimate(subtotal: number): ShippingEstimate {
-  if (subtotal <= 0) {
+export function calculateShippingEstimate(
+  subtotal: number,
+  commerce: CommerceConfig = activeTheme.commerce
+): ShippingEstimate {
+  const { shipping } = commerce;
+
+  if (!shipping.isConfigured || shipping.standardFee === null) {
     return {
-      amount: 0,
+      isConfigured: false,
+      amount: null,
       isFree: false,
-      remainingForFree: FREE_WHITE_GLOVE_THRESHOLD,
-      threshold: FREE_WHITE_GLOVE_THRESHOLD,
-      label: "White-Glove Courier",
+      remainingForFree: null,
+      threshold: shipping.freeShippingThreshold,
+      label: shipping.label,
+      pendingLabel: shipping.pendingLabel,
+      pendingNote: shipping.pendingNote,
     };
   }
 
-  if (subtotal >= FREE_WHITE_GLOVE_THRESHOLD) {
+  const threshold = shipping.freeShippingThreshold;
+
+  if (subtotal <= 0) {
     return {
+      isConfigured: true,
+      amount: 0,
+      isFree: false,
+      remainingForFree: threshold,
+      threshold,
+      label: shipping.label,
+      pendingLabel: shipping.pendingLabel,
+      pendingNote: shipping.pendingNote,
+    };
+  }
+
+  if (threshold !== null && subtotal >= threshold) {
+    return {
+      isConfigured: true,
       amount: 0,
       isFree: true,
       remainingForFree: 0,
-      threshold: FREE_WHITE_GLOVE_THRESHOLD,
+      threshold,
       label: "Complimentary White-Glove Installation",
+      pendingLabel: "Complimentary",
+      pendingNote: shipping.pendingNote,
     };
   }
 
   return {
-    amount: STANDARD_WHITE_GLOVE_FEE,
+    isConfigured: true,
+    amount: shipping.standardFee,
     isFree: false,
-    remainingForFree: FREE_WHITE_GLOVE_THRESHOLD - subtotal,
-    threshold: FREE_WHITE_GLOVE_THRESHOLD,
-    label: "Insured White-Glove Courier",
+    remainingForFree: threshold !== null ? threshold - subtotal : null,
+    threshold,
+    label: shipping.label,
+    pendingLabel: shipping.pendingLabel,
+    pendingNote: shipping.pendingNote,
+  };
+}
+
+export function calculateTaxEstimate(
+  subtotal: number,
+  commerce: CommerceConfig = activeTheme.commerce
+): TaxEstimate {
+  const { tax } = commerce;
+
+  if (!tax.isConfigured || tax.rate === null) {
+    return {
+      isConfigured: false,
+      amount: null,
+      rate: null,
+      label: tax.label,
+      pendingLabel: tax.pendingLabel,
+      pendingNote: tax.pendingNote,
+    };
+  }
+
+  return {
+    isConfigured: true,
+    amount: Math.round(subtotal * tax.rate),
+    rate: tax.rate,
+    label: tax.label,
+    pendingLabel: tax.pendingLabel,
+    pendingNote: tax.pendingNote,
   };
 }
 

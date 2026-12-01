@@ -20,6 +20,7 @@ import {
   getCartSavings,
   getCartItemCount,
   calculateShippingEstimate,
+  calculateTaxEstimate,
 } from "@/store/cart.store";
 import { MOCK_PRODUCTS } from "@/lib/mock-data";
 import { Product } from "@/types/product.types";
@@ -83,7 +84,7 @@ function CartPageSkeleton() {
 }
 
 export const CartClient: React.FC = () => {
-  const { brand } = useTheme();
+  const { brand, commerce } = useTheme();
   const hasHydrated = useHasHydrated();
 
   const items = useCartStore((state) => state.items);
@@ -96,16 +97,25 @@ export const CartClient: React.FC = () => {
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
 
+  const formatPrice = (amount: number) =>
+    formatCurrency(amount, commerce.currency.code, commerce.currency.locale);
+
   const itemCount = getCartItemCount(items);
   const subtotal = getCartSubtotal(items);
   const savings = getCartSavings(items);
-  const shipping = calculateShippingEstimate(subtotal);
-  const orderTotal = subtotal + shipping.amount;
+  const shipping = calculateShippingEstimate(subtotal, commerce);
+  const tax = calculateTaxEstimate(subtotal, commerce);
 
-  const freeShippingProgress = Math.min(
-    100,
-    Math.round((subtotal / shipping.threshold) * 100)
-  );
+  const hasPendingCharges = !shipping.isConfigured || !tax.isConfigured;
+  const orderTotal =
+    subtotal +
+    (shipping.isConfigured && shipping.amount !== null ? shipping.amount : 0) +
+    (tax.isConfigured && tax.amount !== null ? tax.amount : 0);
+
+  const freeShippingProgress =
+    shipping.isConfigured && shipping.threshold
+      ? Math.min(100, Math.round((subtotal / shipping.threshold) * 100))
+      : 0;
 
   const recommendedProducts = MOCK_PRODUCTS.slice(0, 4);
 
@@ -140,7 +150,7 @@ export const CartClient: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
-      <Header announcementText="Complimentary White-Glove Installation on Architectural Orders over $2,500" />
+      <Header />
 
       {/* Floating Toast Notification */}
       {toastMessage && (
@@ -298,46 +308,67 @@ export const CartClient: React.FC = () => {
                 {/* LEFT COLUMN: SHIPPING PROGRESS + LINE ITEMS               */}
                 {/* --------------------------------------------------------- */}
                 <div className="w-full min-w-0 lg:col-span-8 space-y-5">
-                  {/* Complimentary White-Glove Progress Card */}
+                  {/* White-Glove Shipping Status / Progress Card */}
                   <div className="p-4 sm:p-5 bg-surface border border-border rounded-card shadow-subtle space-y-3">
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <div className="flex items-center gap-2 text-primary font-medium">
-                        {shipping.isFree ? (
-                          <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
-                        ) : (
-                          <Truck className="w-4 h-4 text-accent shrink-0" />
-                        )}
-                        {shipping.isFree ? (
-                          <span>
-                            You have unlocked{" "}
-                            <strong className="font-semibold text-success">
-                              Complimentary White-Glove Installation
-                            </strong>
-                            .
-                          </span>
-                        ) : (
-                          <span>
-                            Add{" "}
-                            <strong className="font-semibold text-primary">
-                              {formatCurrency(shipping.remainingForFree)}
-                            </strong>{" "}
-                            more to unlock Complimentary White-Glove Installation.
-                          </span>
-                        )}
+                    {!shipping.isConfigured ? (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div className="flex items-start sm:items-center gap-2.5 text-primary">
+                          <Truck className="w-4 h-4 text-accent shrink-0 mt-0.5 sm:mt-0" />
+                          <div>
+                            <span className="font-medium block">
+                              Delivery &amp; Installation Estimate
+                            </span>
+                            <span className="text-[11px] text-text-muted font-light">
+                              {shipping.pendingNote}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] uppercase tracking-wider font-semibold px-2.5 py-1 rounded-badge bg-surface-subtle border border-border text-text-muted shrink-0 self-start sm:self-center">
+                          {shipping.pendingLabel}
+                        </span>
                       </div>
-                      <span className="text-[11px] font-medium text-text-muted shrink-0">
-                        {freeShippingProgress}%
-                      </span>
-                    </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-2 text-primary font-medium">
+                            {shipping.isFree ? (
+                              <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
+                            ) : (
+                              <Truck className="w-4 h-4 text-accent shrink-0" />
+                            )}
+                            {shipping.isFree ? (
+                              <span>
+                                You have unlocked{" "}
+                                <strong className="font-semibold text-success">
+                                  Complimentary White-Glove Installation
+                                </strong>
+                                .
+                              </span>
+                            ) : (
+                              <span>
+                                Add{" "}
+                                <strong className="font-semibold text-primary">
+                                  {formatPrice(shipping.remainingForFree || 0)}
+                                </strong>{" "}
+                                more to unlock Complimentary White-Glove Installation.
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] font-medium text-text-muted shrink-0">
+                            {freeShippingProgress}%
+                          </span>
+                        </div>
 
-                    <div className="w-full h-1.5 bg-surface-subtle rounded-full overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-500 rounded-full ${
-                          shipping.isFree ? "bg-success" : "bg-accent"
-                        }`}
-                        style={{ width: `${freeShippingProgress}%` }}
-                      />
-                    </div>
+                        <div className="w-full h-1.5 bg-surface-subtle rounded-full overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-500 rounded-full ${
+                              shipping.isFree ? "bg-success" : "bg-accent"
+                            }`}
+                            style={{ width: `${freeShippingProgress}%` }}
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Line Items List */}
@@ -421,11 +452,11 @@ export const CartClient: React.FC = () => {
                                 {/* Unit & Line Price */}
                                 <div className="sm:text-right shrink-0">
                                   <p className="text-base sm:text-lg font-medium text-primary tracking-tight">
-                                    {formatCurrency(lineTotal)}
+                                    {formatPrice(lineTotal)}
                                   </p>
                                   {item.quantity > 1 && (
                                     <p className="text-[11px] text-text-muted mt-0.5">
-                                      {formatCurrency(item.price)} each
+                                      {formatPrice(item.price)} each
                                     </p>
                                   )}
                                   {item.originalPrice &&
@@ -541,7 +572,7 @@ export const CartClient: React.FC = () => {
                           {itemCount === 1 ? "piece" : "pieces"})
                         </dt>
                         <dd className="font-medium text-primary">
-                          {formatCurrency(subtotal)}
+                          {formatPrice(subtotal)}
                         </dd>
                       </div>
 
@@ -549,7 +580,7 @@ export const CartClient: React.FC = () => {
                         <div className="flex items-center justify-between text-success">
                           <dt>Collection Savings</dt>
                           <dd className="font-medium">
-                            -{formatCurrency(savings)}
+                            -{formatPrice(savings)}
                           </dd>
                         </div>
                       )}
@@ -561,31 +592,49 @@ export const CartClient: React.FC = () => {
                             {shipping.label}
                           </span>
                         </dt>
-                        <dd className="font-medium shrink-0">
-                          {shipping.isFree ? (
+                        <dd className="font-medium shrink-0 text-right">
+                          {!shipping.isConfigured ? (
+                            <span className="text-xs italic text-text-muted">
+                              {shipping.pendingLabel}
+                            </span>
+                          ) : shipping.isFree ? (
                             <span className="text-success">Complimentary</span>
                           ) : (
                             <span className="text-primary">
-                              {formatCurrency(shipping.amount)}
+                              {formatPrice(shipping.amount || 0)}
                             </span>
                           )}
                         </dd>
                       </div>
 
-                      <div className="flex items-center justify-between text-xs text-text-muted pt-1">
-                        <dt>Estimated Taxes</dt>
-                        <dd className="italic">Calculated at checkout</dd>
+                      <div className="flex items-start justify-between gap-4 text-xs text-text-muted pt-1">
+                        <dt>{tax.label}</dt>
+                        <dd className="italic text-right shrink-0">
+                          {tax.isConfigured && tax.amount !== null ? (
+                            <span className="not-italic font-medium text-primary">
+                              {formatPrice(tax.amount)}
+                            </span>
+                          ) : (
+                            tax.pendingLabel
+                          )}
+                        </dd>
                       </div>
 
                       <div className="pt-4 border-t border-border flex items-baseline justify-between">
                         <dt className="text-sm font-semibold uppercase tracking-widest text-primary">
-                          Order Total
+                          {hasPendingCharges ? "Provisional Total" : "Order Total"}
                         </dt>
                         <dd className="text-2xl font-normal font-heading text-primary tracking-tight">
-                          {formatCurrency(orderTotal)}
+                          {formatPrice(orderTotal)}
                         </dd>
                       </div>
                     </dl>
+
+                    {hasPendingCharges && (
+                      <p className="p-3 bg-surface-subtle/70 border border-border rounded-card text-[11px] text-text-muted font-light leading-relaxed">
+                        Tax (GST) and delivery charges are pending business approval. The displayed total is provisional and not final until configured.
+                      </p>
+                    )}
 
                     {/* Primary & Secondary Actions */}
                     <div className="space-y-3 pt-2">
@@ -617,7 +666,11 @@ export const CartClient: React.FC = () => {
                       <div className="flex items-center gap-2.5">
                         <Truck className="w-3.5 h-3.5 text-accent shrink-0" />
                         <span>
-                          Complimentary white-glove delivery over $2,500
+                          {shipping.isConfigured && shipping.threshold !== null
+                            ? `Complimentary white-glove delivery over ${formatPrice(
+                                shipping.threshold
+                              )}`
+                            : "White-glove delivery charges pending business approval"}
                         </span>
                       </div>
                       <div className="flex items-center gap-2.5">

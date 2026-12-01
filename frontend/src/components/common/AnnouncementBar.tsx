@@ -14,7 +14,7 @@ export interface AnnouncementBarProps {
 }
 
 export const AnnouncementBar: React.FC<AnnouncementBarProps> = ({
-  message = "Complimentary white-glove delivery on architectural furnishings over $2,500",
+  message = "Architectural White-Glove Delivery & Design Concierge Across India",
   linkText = "Explore Collection",
   linkHref = "/collections/living",
   isDismissible = true,

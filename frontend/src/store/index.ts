@@ -6,12 +6,13 @@ export {
   getCartSavings,
   getCartItemCount,
   calculateShippingEstimate,
-  FREE_WHITE_GLOVE_THRESHOLD,
-  STANDARD_WHITE_GLOVE_FEE,
+  calculateTaxEstimate,
 } from "./cart.store";
 
 export type {
   CartItem,
   CartSelectedColor,
   ShippingEstimate,
+  TaxEstimate,
 } from "./cart.store";
+

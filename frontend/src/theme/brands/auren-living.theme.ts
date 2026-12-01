@@ -26,15 +26,15 @@ export const aurenLivingTheme: ThemeConfig = {
     contact: {
       email: "concierge@aurenliving.com",
       supportEmail: "clientcare@aurenliving.com",
-      phone: "+1 (800) 482-8736",
+      phone: "+91 80 4828 7360",
       address: {
-        street: "420 Design Boulevard, Suite 500",
-        city: "San Francisco",
-        state: "CA",
-        postalCode: "94103",
-        country: "United States",
+        street: "14 Lavelle Road, Shanthala Nagar",
+        city: "Bengaluru",
+        state: "Karnataka",
+        postalCode: "560001",
+        country: "India",
       },
-      businessHours: "Monday – Saturday: 9:00 AM – 6:00 PM PST",
+      businessHours: "Monday – Saturday: 10:00 AM – 7:00 PM IST",
     },
     socialLinks: {
       instagram: "https://instagram.com/aurenliving",
@@ -161,4 +161,62 @@ export const aurenLivingTheme: ThemeConfig = {
       slow: "400ms cubic-bezier(0.4, 0, 0.2, 1)",
     },
   },
+
+  commerce: {
+    currency: {
+      code: "INR",
+      locale: "en-IN",
+      symbol: "₹",
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    },
+    defaultCountry: "India",
+    shipping: {
+      isConfigured: false,
+      freeShippingThreshold: null, // Pending business approval
+      standardFee: null,           // Pending business approval
+      label: "White-Glove Courier",
+      pendingLabel: "Pending business approval",
+      pendingNote:
+        "Delivery charges and free-shipping thresholds are pending business approval and are not final until configured.",
+    },
+    tax: {
+      isConfigured: false,
+      label: "GST & Applicable Taxes",
+      rate: null,                  // Pending business approval
+      pendingLabel: "Pending business approval",
+      pendingNote:
+        "Applicable GST rates are pending business approval. Displayed totals exclude unconfigured tax and delivery charges.",
+    },
+    deliveryTiers: [
+      {
+        id: "white-glove",
+        title: "White-Glove Room-of-Choice Installation",
+        eta: "Dispatch timeline confirmed upon readiness",
+        description:
+          "Two-person architectural team places, levels, assembles, and removes all crating.",
+        fee: null, // Pending business approval
+        pendingLabel: "Pending approval",
+      },
+      {
+        id: "expedited",
+        title: "Priority Climate-Controlled Express",
+        eta: "Priority slot confirmed upon readiness",
+        description:
+          "Dedicated priority transit with scheduled dispatch appointment and full assembly.",
+        fee: null, // Pending business approval
+        pendingLabel: "Pending approval",
+      },
+      {
+        id: "studio-pickup",
+        title: "Bengaluru Gallery Collection",
+        eta: "Collection slot confirmed upon readiness",
+        description:
+          "Collect directly from our Lavelle Road flagship studio once pieces pass final inspection.",
+        fee: 0,
+        pendingLabel: "Complimentary",
+      },
+    ],
+  },
 };
+
