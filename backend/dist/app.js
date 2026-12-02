@@ -5,6 +5,9 @@ import cookieParser from "cookie-parser";
 import { createCorsOptions } from "./config/cors.js";
 import { apiRateLimiter } from "./middleware/rateLimiter.js";
 import { globalErrorHandler, notFoundHandler } from "./middleware/errorHandler.js";
+import { categoryRouter } from "./modules/categories/category.routes.js";
+import { productRouter } from "./modules/products/product.routes.js";
+import { searchRouter } from "./modules/search/search.routes.js";
 export const app = express();
 app.set("trust proxy", 1);
 app.use(helmet());
@@ -21,5 +24,8 @@ app.get("/api/v1/health", (_req, res) => {
         message: "AUREN LIVING API is running",
     });
 });
+app.use("/api/v1/categories", categoryRouter);
+app.use("/api/v1/products", productRouter);
+app.use("/api/v1/search", searchRouter);
 app.use(notFoundHandler);
 app.use(globalErrorHandler);
