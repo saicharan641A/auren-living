@@ -15,6 +15,7 @@ export interface CartSelectedColor {
 export interface CartItem {
   cartItemId: string;
   productId: string;
+  variantId?: string;
   slug?: string;
   name: string;
   subtitle?: string;

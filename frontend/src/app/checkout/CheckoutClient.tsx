@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import Script from "next/script";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -16,12 +17,23 @@ import {
 import {
   useCartStore,
   useHasHydrated,
-  getCartSubtotal,
-  getCartSavings,
   getCartItemCount,
-  calculateTaxEstimate,
   CartItem,
 } from "@/store/cart.store";
+import {
+  ApiClientError,
+  createOrder,
+  fetchCheckoutQuote,
+  initiatePayment,
+  isBackendObjectId,
+  paiseToRupees,
+  type CheckoutQuoteResponse,
+  type OrderDTO,
+} from "@/lib/api";
+import {
+  CASHFREE_SDK_URL,
+  getCashfreeSandboxInstance,
+} from "@/lib/cashfree";
 import { formatCurrency, cn } from "@/lib/utils";
 import { useTheme } from "@/theme";
 import {
@@ -122,9 +134,25 @@ const DELIVERY_WINDOWS: Record<CheckoutFormValues["deliveryWindow"], string> = {
 
 const PAYMENT_LABELS: Record<CheckoutFormValues["paymentMethod"], string> = {
   cod: "Cash on Delivery (COD)",
-  card: "Card (Gateway Integration Pending)",
-  upi: "UPI (Gateway Integration Pending)",
+  card: "Card (Cashfree Sandbox)",
+  upi: "UPI (Cashfree Sandbox)",
 };
+
+const BLOCKING_REASON_MESSAGES: Record<string, string> = {
+  UNAPPROVED_PRODUCT_PRICING: "One or more selected items are awaiting final INR pricing approval.",
+  INR_PRICING_APPROVAL_PENDING: "INR pricing approval is currently pending.",
+  TAX_CONFIGURATION_PENDING: "GST tax configuration is pending business approval.",
+  SHIPPING_CONFIGURATION_PENDING: "Delivery tier configuration is pending business approval.",
+  RESERVATION_CONFIGURATION_PENDING: "Inventory reservation rules are pending configuration.",
+  COD_CONFIGURATION_PENDING: "Cash on Delivery is not currently enabled.",
+};
+
+function createClientIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function CheckoutSkeleton() {
   return (
@@ -176,9 +204,26 @@ export const CheckoutClient: React.FC = () => {
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [orderConfirmation, setOrderConfirmation] =
     useState<OrderConfirmationSnapshot | null>(null);
+  const [quote, setQuote] = useState<CheckoutQuoteResponse | null>(null);
+  const [isQuoting, setIsQuoting] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [sdkError, setSdkError] = useState<string | null>(null);
+  const [orderAttempt, setOrderAttempt] = useState<{
+    signature: string;
+    orderIdempotencyKey: string;
+    order: OrderDTO | null;
+    paymentIdempotencyKey: string | null;
+  }>({
+    signature: "",
+    orderIdempotencyKey: "",
+    order: null,
+    paymentIdempotencyKey: null,
+  });
 
   const formatPrice = (amount: number) =>
     formatCurrency(amount, commerce.currency.code, commerce.currency.locale);
+
+  const formatPaise = (paise: number) => formatPrice(paiseToRupees(paise));
 
   const {
     register,
@@ -211,36 +256,100 @@ export const CheckoutClient: React.FC = () => {
   const selectedDeliveryTier = useWatch({ control, name: "deliveryTier" });
   const selectedPaymentMethod = useWatch({ control, name: "paymentMethod" });
 
-  const subtotal = getCartSubtotal(items);
-  const savings = getCartSavings(items);
   const itemCount = getCartItemCount(items);
-
   const deliveryOptions = commerce.deliveryTiers;
   const activeDeliveryOption =
     deliveryOptions.find((opt) => opt.id === selectedDeliveryTier) ||
     deliveryOptions[0];
 
-  const taxEstimate = calculateTaxEstimate(subtotal, commerce);
+  const hasLegacyCartItems = useMemo(
+    () => items.some((item) => !isBackendObjectId(item.productId)),
+    [items]
+  );
 
-  const deliveryFee =
-    items.length > 0 && activeDeliveryOption.fee !== null
-      ? activeDeliveryOption.fee
+  const quoteItemsPayload = useMemo(
+    () =>
+      items.map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId || item.selectedColor?.name || "default",
+        quantity: item.quantity,
+      })),
+    [items]
+  );
+
+  const cartSignature = useMemo(
+    () => JSON.stringify({ items: quoteItemsPayload, tier: selectedDeliveryTier }),
+    [quoteItemsPayload, selectedDeliveryTier]
+  );
+
+  useEffect(() => {
+    if (!hasHydrated || items.length === 0 || hasLegacyCartItems) {
+      return;
+    }
+
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        setIsQuoting(true);
+        setQuoteError(null);
+      }
+    });
+
+    fetchCheckoutQuote(
+      {
+        items: quoteItemsPayload,
+        deliveryTier: selectedDeliveryTier,
+      },
+      controller.signal
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setQuote(res);
+        }
+      })
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setQuote(null);
+        setQuoteError(
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to calculate checkout quote from server."
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsQuoting(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [hasHydrated, hasLegacyCartItems, items.length, quoteItemsPayload, selectedDeliveryTier]);
+
+  const activeQuote = items.length > 0 && !hasLegacyCartItems ? quote : null;
+  const activeQuoteError =
+    items.length > 0 && !hasLegacyCartItems ? quoteError : null;
+  const subtotalPaise = activeQuote?.provisionalMerchandiseSubtotalPaise ?? null;
+  const savingsPaise = activeQuote?.provisionalSavingsPaise ?? null;
+  const deliveryFeePaise = activeQuote?.shipping.isConfigured
+    ? activeQuote.shipping.feePaise
+    : null;
+  const taxPaise = activeQuote?.tax.isConfigured ? activeQuote.tax.taxPaise : null;
+  const payableTotalPaise =
+    activeQuote?.canPlaceOrder && activeQuote.payableTotalPaise !== null
+      ? activeQuote.payableTotalPaise
       : null;
 
-  const isDeliveryPending =
-    items.length > 0 && activeDeliveryOption.fee === null;
-  const isTaxPending = !taxEstimate.isConfigured || taxEstimate.amount === null;
-  const hasPendingCharges = isDeliveryPending || isTaxPending;
-
-  const orderTotal =
-    subtotal +
-    (deliveryFee !== null ? deliveryFee : 0) +
-    (taxEstimate.amount !== null ? taxEstimate.amount : 0);
+  const isQuoteReadyForOrder = Boolean(
+    activeQuote?.canPlaceOrder &&
+      activeQuote?.canInitiatePayment &&
+      payableTotalPaise !== null
+  );
 
   const hasValidationErrors =
     submitCount > 0 && Object.keys(errors).length > 0;
 
   const onSubmit = async (data: CheckoutFormValues) => {
+    if (isProcessing) return;
     setSubmissionError(null);
 
     if (items.length === 0) {
@@ -250,36 +359,139 @@ export const CheckoutClient: React.FC = () => {
       return;
     }
 
+    if (!activeQuote || !activeQuote.canPlaceOrder || !activeQuote.canInitiatePayment) {
+      setSubmissionError(
+        "Checkout is temporarily unavailable pending business configuration approval."
+      );
+      return;
+    }
+
+    if (sdkError && data.paymentMethod !== "cod") {
+      setSubmissionError(sdkError);
+      return;
+    }
+
     setIsProcessing(true);
 
-    // Local-only interactive delay — no backend calls or payment gateways
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    try {
+      const sameSignature = orderAttempt.signature === cartSignature;
+      const orderIdempotencyKey =
+        sameSignature && orderAttempt.orderIdempotencyKey
+          ? orderAttempt.orderIdempotencyKey
+          : createClientIdempotencyKey();
 
-    const referenceDigits =
-      1000 + ((itemCount * 731 + Math.round(orderTotal)) % 9000);
-    const snapshot: OrderConfirmationSnapshot = {
-      orderReference: `AUR-2026-${referenceDigits}`,
-      items: [...items],
-      itemCount,
-      subtotal,
-      savings,
-      deliveryFee,
-      deliveryLabel: activeDeliveryOption.title,
-      deliveryPendingLabel: activeDeliveryOption.pendingLabel,
-      taxAmount: taxEstimate.amount,
-      taxLabel: taxEstimate.label,
-      taxPendingLabel: taxEstimate.pendingLabel,
-      hasPendingCharges,
-      total: orderTotal,
-      customer: data,
-    };
+      let activeOrder = sameSignature ? orderAttempt.order : null;
+      if (!activeOrder) {
+        const orderRes = await createOrder(
+          {
+            customer: {
+              firstName: data.firstName,
+              lastName: data.lastName,
+              ...(data.studioName ? { studioName: data.studioName } : {}),
+              email: data.email,
+              phone: data.phone,
+            },
+            shippingAddress: {
+              addressLine1: data.addressLine1,
+              ...(data.addressLine2 ? { addressLine2: data.addressLine2 } : {}),
+              city: data.city,
+              state: data.state,
+              postalCode: data.postalCode.replace(/\s+/g, ""),
+              country: "India",
+            },
+            delivery: {
+              tier: data.deliveryTier,
+              window: data.deliveryWindow,
+              ...(data.deliveryNotes ? { notes: data.deliveryNotes } : {}),
+            },
+            paymentMethod: data.paymentMethod,
+            items: quoteItemsPayload,
+          },
+          orderIdempotencyKey
+        );
+        activeOrder = orderRes.order;
+        setOrderAttempt({
+          signature: cartSignature,
+          orderIdempotencyKey,
+          order: activeOrder,
+          paymentIdempotencyKey: null,
+        });
+      }
 
-    setOrderConfirmation(snapshot);
-    clearCart();
-    setIsProcessing(false);
+      if (data.paymentMethod === "cod") {
+        const snapshot: OrderConfirmationSnapshot = {
+          orderReference: activeOrder.orderReference,
+          items: [...items],
+          itemCount,
+          subtotal: paiseToRupees(activeOrder.merchandiseSubtotalPaise),
+          savings: paiseToRupees(activeOrder.savingsPaise),
+          deliveryFee: paiseToRupees(activeOrder.shippingFeePaise),
+          deliveryLabel: activeOrder.delivery.label,
+          deliveryPendingLabel: activeDeliveryOption.pendingLabel,
+          taxAmount: paiseToRupees(activeOrder.taxPaise),
+          taxLabel: activeQuote.tax.label,
+          taxPendingLabel: "GST",
+          hasPendingCharges: false,
+          total: paiseToRupees(activeOrder.totalPaise),
+          customer: data,
+        };
+        setOrderConfirmation(snapshot);
+        clearCart();
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        return;
+      }
 
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      const paymentIdempotencyKey =
+        sameSignature && orderAttempt.paymentIdempotencyKey
+          ? orderAttempt.paymentIdempotencyKey
+          : createClientIdempotencyKey();
+
+      if (!sameSignature || !orderAttempt.paymentIdempotencyKey) {
+        setOrderAttempt({
+          signature: cartSignature,
+          orderIdempotencyKey,
+          order: activeOrder,
+          paymentIdempotencyKey,
+        });
+      }
+
+      const paymentSession = await initiatePayment(
+        activeOrder.orderReference,
+        paymentIdempotencyKey
+      );
+
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(
+          "auren-pending-payment",
+          JSON.stringify({
+            orderReference: activeOrder.orderReference,
+            paymentReference: paymentSession.paymentReference,
+          })
+        );
+      }
+
+      const cashfree = getCashfreeSandboxInstance();
+      const checkoutResult = await cashfree.checkout({
+        paymentSessionId: paymentSession.paymentSessionId,
+        redirectTarget: "_self",
+      });
+
+      if (checkoutResult?.error) {
+        setSubmissionError(
+          checkoutResult.error.message ||
+            "Payment window could not be completed. Please try again."
+        );
+      }
+    } catch (error) {
+      setSubmissionError(
+        error instanceof Error
+          ? error.message
+          : "Unable to process checkout right now. Please try again."
+      );
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -291,6 +503,15 @@ export const CheckoutClient: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
+      <Script
+        src={CASHFREE_SDK_URL}
+        strategy="afterInteractive"
+        onError={() =>
+          setSdkError(
+            "Unable to load the Cashfree Sandbox Checkout SDK. Please refresh and try again."
+          )
+        }
+      />
       <Header />
 
       <main className="flex-1 py-8 sm:py-12">
@@ -1364,20 +1585,70 @@ export const CheckoutClient: React.FC = () => {
                       ))}
                     </ul>
 
-                    {/* Totals */}
+                    {/* Totals (Authoritative Backend Quote) */}
+                    {hasLegacyCartItems && (
+                      <div
+                        role="alert"
+                        className="p-3.5 bg-surface-subtle border border-border rounded-card text-xs text-text-muted space-y-2.5"
+                      >
+                        <p className="font-medium text-primary">
+                          Legacy Preview Bag Items Detected
+                        </p>
+                        <p className="font-light leading-relaxed">
+                          Your bag contains local preview items that are not linked to live catalog records. Please clear these preview items and add furnishings from the catalog to proceed with checkout.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => clearCart()}
+                          >
+                            Clear Preview Bag
+                          </Button>
+                          <Link href="/products">
+                            <Button type="button" variant="primary" size="sm">
+                              Browse Furnishings
+                            </Button>
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeQuoteError && (
+                      <div
+                        role="alert"
+                        className="p-3 bg-error/5 border border-error/30 rounded-card text-xs text-error"
+                      >
+                        {activeQuoteError}
+                      </div>
+                    )}
+
                     <dl className="pt-4 border-t border-border space-y-3 text-xs sm:text-sm">
                       <div className="flex items-center justify-between">
-                        <dt className="text-text-muted">Subtotal</dt>
+                        <dt className="text-text-muted">
+                          {isQuoteReadyForOrder ? "Subtotal" : "Provisional Merchandise"}
+                        </dt>
                         <dd className="font-medium text-primary">
-                          {formatPrice(subtotal)}
+                          {isQuoting ? (
+                            <span className="text-xs italic text-text-muted font-normal">
+                              Calculating...
+                            </span>
+                          ) : subtotalPaise !== null ? (
+                            formatPaise(subtotalPaise)
+                          ) : (
+                            <span className="text-xs italic text-text-muted font-normal">
+                              Price pending approval
+                            </span>
+                          )}
                         </dd>
                       </div>
 
-                      {savings > 0 && (
+                      {savingsPaise !== null && savingsPaise > 0 && (
                         <div className="flex items-center justify-between text-success">
                           <dt>Collection Savings</dt>
                           <dd className="font-medium">
-                            -{formatPrice(savings)}
+                            -{formatPaise(savingsPaise)}
                           </dd>
                         </div>
                       )}
@@ -1386,35 +1657,36 @@ export const CheckoutClient: React.FC = () => {
                         <dt className="text-text-muted">
                           <span>Delivery</span>
                           <span className="block text-[11px] text-text-muted/80 font-light mt-0.5">
-                            {activeDeliveryOption.title}
+                            {quote?.shipping.label || activeDeliveryOption.title}
                           </span>
                         </dt>
                         <dd className="font-medium shrink-0 text-right">
-                          {deliveryFee === null ? (
+                          {deliveryFeePaise === null ? (
                             <span className="text-xs italic text-text-muted font-normal">
-                              {activeDeliveryOption.pendingLabel}
+                              Pending Approval
                             </span>
-                          ) : deliveryFee === 0 ? (
+                          ) : deliveryFeePaise === 0 ? (
                             <span className="text-success">Complimentary</span>
                           ) : (
                             <span className="text-primary">
-                              {formatPrice(deliveryFee)}
+                              {formatPaise(deliveryFeePaise)}
                             </span>
                           )}
                         </dd>
                       </div>
 
                       <div className="flex items-start justify-between gap-4">
-                        <dt className="text-text-muted">{taxEstimate.label}</dt>
+                        <dt className="text-text-muted">
+                          {quote?.tax.label || "GST"}
+                        </dt>
                         <dd className="font-medium shrink-0 text-right">
-                          {taxEstimate.isConfigured &&
-                          taxEstimate.amount !== null ? (
+                          {taxPaise !== null ? (
                             <span className="text-primary">
-                              {formatPrice(taxEstimate.amount)}
+                              {formatPaise(taxPaise)}
                             </span>
                           ) : (
                             <span className="text-xs italic text-text-muted font-normal">
-                              {taxEstimate.pendingLabel}
+                              Pending Approval
                             </span>
                           )}
                         </dd>
@@ -1422,18 +1694,38 @@ export const CheckoutClient: React.FC = () => {
 
                       <div className="pt-4 border-t border-border flex items-baseline justify-between">
                         <dt className="text-sm font-semibold uppercase tracking-widest text-primary">
-                          {hasPendingCharges ? "Provisional Total" : "Order Total"}
+                          {isQuoteReadyForOrder ? "Payable Total" : "Payable Total"}
                         </dt>
                         <dd className="text-2xl font-normal font-heading text-primary tracking-tight">
-                          {formatPrice(orderTotal)}
+                          {payableTotalPaise !== null ? (
+                            formatPaise(payableTotalPaise)
+                          ) : (
+                            <span className="text-sm italic text-text-muted font-normal">
+                              Pending Configuration
+                            </span>
+                          )}
                         </dd>
                       </div>
                     </dl>
 
-                    {hasPendingCharges && (
-                      <p className="p-3 bg-surface-subtle/70 border border-border rounded-card text-[11px] text-text-muted font-light leading-relaxed">
-                        Tax (GST) and delivery charges are pending business approval. The displayed total is provisional and not final until configured.
-                      </p>
+                    {quote && !isQuoteReadyForOrder && (
+                      <div className="p-3.5 bg-surface-subtle/70 border border-border rounded-card text-[11px] text-text-muted font-light leading-relaxed space-y-1.5">
+                        <p className="font-medium text-primary">
+                          Checkout Temporarily Unavailable
+                        </p>
+                        <p>
+                          Checkout is pending business configuration approval and cannot accept payments yet:
+                        </p>
+                        {quote.blockingReasons.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5">
+                            {quote.blockingReasons.map((reason) => (
+                              <li key={reason}>
+                                {BLOCKING_REASON_MESSAGES[reason] || reason}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     )}
 
                     {/* Submit CTA */}
@@ -1442,19 +1734,24 @@ export const CheckoutClient: React.FC = () => {
                         type="submit"
                         variant="primary"
                         size="lg"
+                        disabled={!isQuoteReadyForOrder || isQuoting || isProcessing}
                         isLoading={isProcessing}
                         leftIcon={<Lock className="w-3.5 h-3.5" />}
                         className="w-full shadow-subtle"
                       >
                         {isProcessing
-                          ? "Preparing Reservation..."
-                          : `Complete Preview Order (${formatPrice(orderTotal)})`}
+                          ? "Connecting to Secure Checkout..."
+                          : isQuoteReadyForOrder && payableTotalPaise !== null
+                            ? selectedPaymentMethod === "cod"
+                              ? `Place Order (${formatPaise(payableTotalPaise)})`
+                              : `Proceed to Payment (${formatPaise(payableTotalPaise)})`
+                            : "Checkout Pending Configuration"}
                       </Button>
 
                       <div className="flex items-center justify-center gap-2 text-[11px] text-text-muted pt-1">
                         <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" />
                         <span>
-                          Local frontend validation • No external charge
+                          Cashfree Sandbox • Server-verified INR totals
                         </span>
                       </div>
                     </div>

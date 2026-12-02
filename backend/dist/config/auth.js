@@ -95,7 +95,7 @@ export function getGuestOrderCookieOptions() {
         httpOnly: true,
         secure: isSecureCookie(),
         sameSite: getCookieSameSite(),
-        path: "/api/v1/orders",
+        path: "/api/v1",
         maxAge: GUEST_ORDER_TTL_SECONDS * 1000,
     };
 }
