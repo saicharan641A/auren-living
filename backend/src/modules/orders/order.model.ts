@@ -10,6 +10,7 @@ export const ORDER_STATUSES = [
   "confirmed",
   "cancelled",
   "expired",
+  "manual_review",
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
@@ -19,6 +20,7 @@ export const PAYMENT_STATUSES = [
   "paid",
   "failed",
   "expired",
+  "paid_after_expiry",
 ] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 

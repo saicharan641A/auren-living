@@ -7,6 +7,7 @@ export const ORDER_STATUSES = [
     "confirmed",
     "cancelled",
     "expired",
+    "manual_review",
 ];
 export const PAYMENT_STATUSES = [
     "awaiting_initiation",
@@ -14,6 +15,7 @@ export const PAYMENT_STATUSES = [
     "paid",
     "failed",
     "expired",
+    "paid_after_expiry",
 ];
 const OrderItemSchema = new Schema({
     product: { type: Schema.Types.ObjectId, ref: "Product", required: true },
