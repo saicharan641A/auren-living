@@ -11,6 +11,8 @@ import { searchRouter } from "./modules/search/search.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { cartRouter } from "./modules/cart/cart.routes.js";
 import { wishlistRouter } from "./modules/wishlist/wishlist.routes.js";
+import { inquiryRouter } from "./modules/inquiries/inquiry.routes.js";
+import { newsletterRouter } from "./modules/newsletter/newsletter.routes.js";
 
 export const app = express();
 
@@ -45,6 +47,8 @@ app.use("/api/v1/search", searchRouter);
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/cart", cartRouter);
 app.use("/api/v1/wishlist", wishlistRouter);
+app.use("/api/v1/inquiries", inquiryRouter);
+app.use("/api/v1/newsletter", newsletterRouter);
 
 app.use(notFoundHandler);
 app.use(globalErrorHandler);
