@@ -37,16 +37,29 @@ export function escapeRegExp(value: string): string {
 }
 
 async function getCatalogFacets(): Promise<CatalogFacetsDTO> {
-  const [activeCategories, categoryCounts, materials] = await Promise.all([
-    CategoryModel.find({ isActive: true })
-      .sort({ displayOrder: 1, name: 1 })
-      .select("name slug")
-      .lean(),
+  const activeCategories = await CategoryModel.find({ isActive: true })
+    .sort({ displayOrder: 1, name: 1 })
+    .select("name slug")
+    .lean();
+
+  const activeCategoryIds = activeCategories.map((cat) => cat._id);
+
+  const [categoryCounts, materials] = await Promise.all([
     ProductModel.aggregate<{ _id: unknown; count: number }>([
-      { $match: { isPublished: true, isActive: true } },
+      {
+        $match: {
+          isPublished: true,
+          isActive: true,
+          category: { $in: activeCategoryIds },
+        },
+      },
       { $group: { _id: "$category", count: { $sum: 1 } } },
     ]),
-    ProductModel.distinct("materials", { isPublished: true, isActive: true }),
+    ProductModel.distinct("materials", {
+      isPublished: true,
+      isActive: true,
+      category: { $in: activeCategoryIds },
+    }),
   ]);
 
   const countMap = new Map<string, number>();
@@ -126,8 +139,8 @@ export async function listProducts(query: ListProductsQuery): Promise<ListProduc
     "categoryDoc.isActive": true,
   };
 
-  if (query.inStock === true) {
-    postComputeMatch.hasStock = true;
+  if (query.inStock !== undefined) {
+    postComputeMatch.hasStock = query.inStock;
   }
 
   if (query.onlySale === true) {

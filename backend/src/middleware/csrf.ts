@@ -1,4 +1,5 @@
 import type { Request, RequestHandler, Response } from "express";
+import { getCsrfCookieOptions } from "../config/auth.js";
 import { getAllowedOrigins } from "../config/cors.js";
 import { ApiError } from "../utils/apiError.js";
 import { generateSecureToken, timingSafeEqualStrings } from "../utils/security.js";
@@ -13,14 +14,8 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  */
 export function issueCsrfCookie(res: Response, existingToken?: string): string {
   const token = existingToken || generateSecureToken(32);
-  const isProduction = process.env.NODE_ENV === "production";
 
-  res.cookie(CSRF_COOKIE_NAME, token, {
-    httpOnly: false,
-    secure: isProduction,
-    sameSite: "lax",
-    path: "/",
-  });
+  res.cookie(CSRF_COOKIE_NAME, token, getCsrfCookieOptions());
 
   return token;
 }
@@ -36,7 +31,7 @@ function extractOrigin(req: Request): string | null {
     try {
       return new URL(refererHeader).origin;
     } catch {
-      return null;
+      return "invalid";
     }
   }
 

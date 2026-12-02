@@ -90,7 +90,9 @@ function serializeVariant(variant: ProductVariant): ProductVariantDTO {
     isValidPaise(variant.pricePaise, { allowZero: false });
 
   const validOriginal =
-    approved && isValidPaise(variant.originalPricePaise, { allowZero: false })
+    approved &&
+    isValidPaise(variant.originalPricePaise, { allowZero: false }) &&
+    variant.originalPricePaise > (variant.pricePaise as number)
       ? variant.originalPricePaise
       : null;
 

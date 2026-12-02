@@ -9,8 +9,8 @@ const positivePaiseOrNullValidator = {
     message: "Monetary amounts must be positive integer paise or null",
 };
 const ProductVariantSchema = new Schema({
-    variantId: { type: String, required: true, trim: true },
-    sku: { type: String, required: true, trim: true, uppercase: true },
+    variantId: { type: String, required: true, trim: true, minlength: 1 },
+    sku: { type: String, required: true, trim: true, uppercase: true, minlength: 1 },
     name: { type: String, required: true, trim: true },
     hex: { type: String, required: true, trim: true },
     image: { type: String, trim: true },
@@ -41,6 +41,14 @@ ProductVariantSchema.pre("validate", function () {
     if (this.isPriceApproved && !isValidPaise(this.pricePaise, { allowZero: false })) {
         this.invalidate("pricePaise", "An approved variant must have a positive integer pricePaise");
     }
+    if (this.originalPricePaise !== null && this.originalPricePaise !== undefined) {
+        if (this.pricePaise === null || this.pricePaise === undefined) {
+            this.invalidate("originalPricePaise", "originalPricePaise cannot be set when pricePaise is null");
+        }
+        else if (this.originalPricePaise <= this.pricePaise) {
+            this.invalidate("originalPricePaise", "originalPricePaise must be greater than pricePaise");
+        }
+    }
 });
 const ProductSchema = new Schema({
     name: { type: String, required: true, trim: true },
@@ -64,6 +72,28 @@ const ProductSchema = new Schema({
     isActive: { type: Boolean, default: true },
     variants: { type: [ProductVariantSchema], default: [] },
 }, { timestamps: true });
+ProductSchema.pre("validate", function () {
+    const seenSkus = new Set();
+    const seenVariantIds = new Set();
+    for (const variant of this.variants || []) {
+        const normalizedSku = (variant.sku || "").trim().toUpperCase();
+        if (normalizedSku) {
+            if (seenSkus.has(normalizedSku)) {
+                this.invalidate("variants", `Duplicate variant SKU "${normalizedSku}" within product`);
+                break;
+            }
+            seenSkus.add(normalizedSku);
+        }
+        const normalizedVariantId = (variant.variantId || "").trim();
+        if (normalizedVariantId) {
+            if (seenVariantIds.has(normalizedVariantId)) {
+                this.invalidate("variants", `Duplicate variantId "${normalizedVariantId}" within product`);
+                break;
+            }
+            seenVariantIds.add(normalizedVariantId);
+        }
+    }
+});
 ProductSchema.index({ "variants.sku": 1 }, { unique: true, sparse: true });
 ProductSchema.index({ isPublished: 1, isActive: 1, category: 1 });
 ProductSchema.index({ isPublished: 1, isActive: 1, subCategorySlug: 1 });

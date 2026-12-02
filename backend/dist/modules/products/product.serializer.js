@@ -2,7 +2,9 @@ import { isValidPaise } from "../../utils/money.js";
 function serializeVariant(variant) {
     const approved = variant.isPriceApproved === true &&
         isValidPaise(variant.pricePaise, { allowZero: false });
-    const validOriginal = approved && isValidPaise(variant.originalPricePaise, { allowZero: false })
+    const validOriginal = approved &&
+        isValidPaise(variant.originalPricePaise, { allowZero: false }) &&
+        variant.originalPricePaise > variant.pricePaise
         ? variant.originalPricePaise
         : null;
     return {
