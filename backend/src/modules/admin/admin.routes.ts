@@ -3,6 +3,7 @@ import { requireAdmin } from "../../middleware/auth.js";
 import { csrfProtection } from "../../middleware/csrf.js";
 import { validateRequest } from "../../middleware/validate.js";
 import { getAdminProfile } from "./admin.controller.js";
+import { adminInventoryRouter } from "./adminInventory.routes.js";
 import {
   getAdminCategories,
   getAdminProduct,
@@ -34,6 +35,7 @@ export const adminRouter = Router();
 adminRouter.use(...requireAdmin);
 
 adminRouter.get("/me", getAdminProfile);
+adminRouter.use("/inventory", adminInventoryRouter);
 
 // Admin Category Management
 adminRouter.get(
