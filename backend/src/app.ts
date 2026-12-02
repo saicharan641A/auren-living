@@ -13,6 +13,9 @@ import { cartRouter } from "./modules/cart/cart.routes.js";
 import { wishlistRouter } from "./modules/wishlist/wishlist.routes.js";
 import { inquiryRouter } from "./modules/inquiries/inquiry.routes.js";
 import { newsletterRouter } from "./modules/newsletter/newsletter.routes.js";
+import { storeConfigRouter } from "./modules/storeConfig/storeConfig.routes.js";
+import { checkoutRouter } from "./modules/checkout/checkout.routes.js";
+import { orderRouter } from "./modules/orders/order.routes.js";
 
 export const app = express();
 
@@ -49,6 +52,9 @@ app.use("/api/v1/cart", cartRouter);
 app.use("/api/v1/wishlist", wishlistRouter);
 app.use("/api/v1/inquiries", inquiryRouter);
 app.use("/api/v1/newsletter", newsletterRouter);
+app.use("/api/v1/store-config", storeConfigRouter);
+app.use("/api/v1/checkout", checkoutRouter);
+app.use("/api/v1/orders", orderRouter);
 
 app.use(notFoundHandler);
 app.use(globalErrorHandler);
