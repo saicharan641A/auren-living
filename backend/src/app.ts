@@ -9,6 +9,8 @@ import { categoryRouter } from "./modules/categories/category.routes.js";
 import { productRouter } from "./modules/products/product.routes.js";
 import { searchRouter } from "./modules/search/search.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { cartRouter } from "./modules/cart/cart.routes.js";
+import { wishlistRouter } from "./modules/wishlist/wishlist.routes.js";
 
 export const app = express();
 
@@ -41,6 +43,8 @@ app.use("/api/v1/categories", categoryRouter);
 app.use("/api/v1/products", productRouter);
 app.use("/api/v1/search", searchRouter);
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/cart", cartRouter);
+app.use("/api/v1/wishlist", wishlistRouter);
 
 app.use(notFoundHandler);
 app.use(globalErrorHandler);

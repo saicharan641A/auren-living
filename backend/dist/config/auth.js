@@ -1,9 +1,12 @@
 import { ApiError } from "../utils/apiError.js";
 export const ACCESS_TOKEN_COOKIE = "auren_access_token";
 export const REFRESH_TOKEN_COOKIE = "auren_refresh_token";
+export const GUEST_CART_COOKIE = "auren_guest_cart";
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
 export const REFRESH_TOKEN_TTL_DAYS = 7;
 export const REFRESH_TOKEN_TTL_SECONDS = REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60;
+export const GUEST_CART_TTL_DAYS = 30;
+export const GUEST_CART_TTL_SECONDS = GUEST_CART_TTL_DAYS * 24 * 60 * 60;
 export const JWT_ALGORITHM = "HS256";
 export const BCRYPT_SALT_ROUNDS = 12;
 export function getJwtAccessSecret() {
@@ -65,6 +68,24 @@ export function getCsrfCookieOptions() {
         sameSite: getCookieSameSite(),
         path: "/",
     };
+}
+export function getGuestCartCookieOptions() {
+    return {
+        httpOnly: true,
+        secure: isSecureCookie(),
+        sameSite: getCookieSameSite(),
+        path: "/",
+        maxAge: GUEST_CART_TTL_SECONDS * 1000,
+    };
+}
+export function clearGuestCartCookie(res) {
+    const opts = getGuestCartCookieOptions();
+    res.clearCookie(GUEST_CART_COOKIE, {
+        httpOnly: opts.httpOnly,
+        secure: opts.secure,
+        sameSite: opts.sameSite,
+        path: opts.path,
+    });
 }
 export function clearAuthCookies(res) {
     const accessOpts = getAccessCookieOptions();

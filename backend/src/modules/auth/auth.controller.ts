@@ -2,12 +2,15 @@ import type { Request, Response } from "express";
 import {
   ACCESS_TOKEN_COOKIE,
   clearAuthCookies,
+  clearGuestCartCookie,
   getAccessCookieOptions,
   getRefreshCookieOptions,
+  GUEST_CART_COOKIE,
   REFRESH_TOKEN_COOKIE,
 } from "../../config/auth.js";
 import { CSRF_COOKIE_NAME, issueCsrfCookie } from "../../middleware/csrf.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
+import { mergeGuestCartToUser } from "../cart/cart.service.js";
 import {
   getCurrentUser,
   loginUser,
@@ -42,27 +45,73 @@ export const csrfToken = asyncHandler(async (req: Request, res: Response) => {
   });
 });
 
-export const register = asyncHandler(async (_req: Request, res: Response) => {
+export const register = asyncHandler(async (req: Request, res: Response) => {
   const input = res.locals.validated?.body as RegisterInput;
   const result = await registerUser(input);
 
   setSessionCookies(res, result.accessToken, result.refreshToken);
 
+  const rawGuestToken =
+    typeof req.cookies?.[GUEST_CART_COOKIE] === "string" &&
+    req.cookies[GUEST_CART_COOKIE].trim().length > 0
+      ? req.cookies[GUEST_CART_COOKIE].trim()
+      : undefined;
+
+  let cartMerge:
+    | Awaited<ReturnType<typeof mergeGuestCartToUser>>
+    | { merged: false; retryRequired: true }
+    | undefined;
+  if (rawGuestToken) {
+    try {
+      cartMerge = await mergeGuestCartToUser(result.user.id, rawGuestToken);
+      clearGuestCartCookie(res);
+    } catch {
+      // Preserve auren_guest_cart cookie so the client can safely retry POST /cart/merge
+      cartMerge = { merged: false, retryRequired: true };
+    }
+  }
+
   res.status(201).json({
     success: true,
-    data: { user: result.user },
+    data: {
+      user: result.user,
+      ...(cartMerge ? { cartMerge } : {}),
+    },
   });
 });
 
-export const login = asyncHandler(async (_req: Request, res: Response) => {
+export const login = asyncHandler(async (req: Request, res: Response) => {
   const input = res.locals.validated?.body as LoginInput;
   const result = await loginUser(input);
 
   setSessionCookies(res, result.accessToken, result.refreshToken);
 
+  const rawGuestToken =
+    typeof req.cookies?.[GUEST_CART_COOKIE] === "string" &&
+    req.cookies[GUEST_CART_COOKIE].trim().length > 0
+      ? req.cookies[GUEST_CART_COOKIE].trim()
+      : undefined;
+
+  let cartMerge:
+    | Awaited<ReturnType<typeof mergeGuestCartToUser>>
+    | { merged: false; retryRequired: true }
+    | undefined;
+  if (rawGuestToken) {
+    try {
+      cartMerge = await mergeGuestCartToUser(result.user.id, rawGuestToken);
+      clearGuestCartCookie(res);
+    } catch {
+      // Preserve auren_guest_cart cookie so the client can safely retry POST /cart/merge
+      cartMerge = { merged: false, retryRequired: true };
+    }
+  }
+
   res.status(200).json({
     success: true,
-    data: { user: result.user },
+    data: {
+      user: result.user,
+      ...(cartMerge ? { cartMerge } : {}),
+    },
   });
 });
 
