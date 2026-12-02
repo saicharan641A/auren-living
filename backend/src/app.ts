@@ -1,21 +1,37 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import cookieParser from "cookie-parser";
+import { createCorsOptions } from "./config/cors.js";
+import { apiRateLimiter } from "./middleware/rateLimiter.js";
+import { globalErrorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 
 export const app = express();
 
+app.set("trust proxy", 1);
+
 app.use(helmet());
 
-app.use(cors({
-  origin: process.env.FRONTEND_URL,
-  credentials: true
-}));
+app.use(cors(createCorsOptions()));
 
-app.use(express.json());
+// Capture raw request body for payment webhook HMAC verification before general JSON parsing
+app.use(
+  "/api/v1/payments/webhook",
+  express.raw({ type: "application/json", limit: "1mb" })
+);
+
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+app.use(cookieParser());
+
+app.use("/api/v1", apiRateLimiter);
 
 app.get("/api/v1/health", (_req, res) => {
   res.status(200).json({
     success: true,
-    message: "AUREN LIVING API is running"
+    message: "AUREN LIVING API is running",
   });
 });
+
+app.use(notFoundHandler);
+app.use(globalErrorHandler);
