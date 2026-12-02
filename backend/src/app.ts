@@ -17,6 +17,7 @@ import { storeConfigRouter } from "./modules/storeConfig/storeConfig.routes.js";
 import { checkoutRouter } from "./modules/checkout/checkout.routes.js";
 import { orderRouter } from "./modules/orders/order.routes.js";
 import { paymentRouter } from "./modules/payments/payment.routes.js";
+import { adminRouter } from "./modules/admin/admin.routes.js";
 
 export const app = express();
 
@@ -57,6 +58,7 @@ app.use("/api/v1/store-config", storeConfigRouter);
 app.use("/api/v1/checkout", checkoutRouter);
 app.use("/api/v1/orders", orderRouter);
 app.use("/api/v1/payments", paymentRouter);
+app.use("/api/v1/admin", adminRouter);
 
 app.use(notFoundHandler);
 app.use(globalErrorHandler);

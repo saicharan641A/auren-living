@@ -96,3 +96,8 @@ export function authorize(...allowedRoles) {
         next();
     };
 }
+/**
+ * Reusable admin-only middleware chain.
+ * Verifies active authenticated session via MongoDB and enforces role === "admin".
+ */
+export const requireAdmin = [authenticate, authorize("admin")];

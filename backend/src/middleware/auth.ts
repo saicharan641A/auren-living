@@ -130,3 +130,9 @@ export function authorize(...allowedRoles: UserRole[]): RequestHandler {
     next();
   };
 }
+
+/**
+ * Reusable admin-only middleware chain.
+ * Verifies active authenticated session via MongoDB and enforces role === "admin".
+ */
+export const requireAdmin: RequestHandler[] = [authenticate, authorize("admin")];
