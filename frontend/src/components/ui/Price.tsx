@@ -7,6 +7,7 @@ import { useTheme } from "@/theme";
 export interface PriceProps {
   price: number;
   originalPrice?: number;
+  isPriceApproved?: boolean;
   currency?: string;
   locale?: string;
   size?: "sm" | "md" | "lg";
@@ -34,6 +35,7 @@ const sizeClasses = {
 export const Price: React.FC<PriceProps> = ({
   price,
   originalPrice,
+  isPriceApproved = true,
   currency,
   locale,
   size = "md",
@@ -42,13 +44,22 @@ export const Price: React.FC<PriceProps> = ({
   const { commerce } = useTheme();
   const resolvedCurrency = currency || commerce.currency.code;
   const resolvedLocale = locale || commerce.currency.locale;
+  const currentSize = sizeClasses[size];
+
+  if (!isPriceApproved || price <= 0) {
+    return (
+      <div className={cn("inline-flex items-baseline gap-2 flex-wrap", className)}>
+        <span className={cn("text-text-muted italic font-normal", currentSize.current)}>
+          Price on request
+        </span>
+      </div>
+    );
+  }
 
   const hasDiscount = originalPrice !== undefined && originalPrice > price;
   const discountPercent = hasDiscount
     ? Math.round(((originalPrice - price) / originalPrice) * 100)
     : 0;
-
-  const currentSize = sizeClasses[size];
 
   return (
     <div className={cn("inline-flex items-baseline gap-2 flex-wrap", className)}>

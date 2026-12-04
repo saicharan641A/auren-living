@@ -37,7 +37,7 @@ const UserSchema = new Schema<UserDocument>(
     },
     isActive: { type: Boolean, default: true },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 UserSchema.index({ isActive: 1, role: 1 });

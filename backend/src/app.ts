@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
+import mongoose from "mongoose";
 import { createCorsOptions } from "./config/cors.js";
 import { apiRateLimiter } from "./middleware/rateLimiter.js";
 import { globalErrorHandler, notFoundHandler } from "./middleware/errorHandler.js";
@@ -40,9 +41,20 @@ app.use(cookieParser());
 app.use("/api/v1", apiRateLimiter);
 
 app.get("/api/v1/health", (_req, res) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  if (!isDbConnected) {
+    res.status(503).json({
+      success: false,
+      message: "Service unavailable: database not connected",
+      database: "disconnected",
+    });
+    return;
+  }
+
   res.status(200).json({
     success: true,
     message: "AUREN LIVING API is running",
+    database: "connected",
   });
 });
 

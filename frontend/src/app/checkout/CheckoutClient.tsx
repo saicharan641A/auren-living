@@ -17,18 +17,21 @@ import {
 import {
   useCartStore,
   useHasHydrated,
+  useAuthStore,
   getCartItemCount,
   CartItem,
-} from "@/store/cart.store";
+} from "@/store";
 import {
   ApiClientError,
   createOrder,
   fetchCheckoutQuote,
+  fetchPublicStoreConfig,
   initiatePayment,
   isBackendObjectId,
   paiseToRupees,
   type CheckoutQuoteResponse,
   type OrderDTO,
+  type PublicStoreConfigDTO,
 } from "@/lib/api";
 import {
   CASHFREE_SDK_URL,
@@ -198,26 +201,54 @@ export const CheckoutClient: React.FC = () => {
   const hasHydrated = useHasHydrated();
 
   const items = useCartStore((state) => state.items);
+  const hasLoaded = useCartStore((state) => state.hasLoaded);
   const clearCart = useCartStore((state) => state.clearCart);
+  const user = useAuthStore((state) => state.user);
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [orderConfirmation, setOrderConfirmation] =
     useState<OrderConfirmationSnapshot | null>(null);
+  const [storeConfig, setStoreConfig] = useState<PublicStoreConfigDTO | null>(null);
   const [quote, setQuote] = useState<CheckoutQuoteResponse | null>(null);
   const [isQuoting, setIsQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteRefreshTick, setQuoteRefreshTick] = useState(0);
   const [sdkError, setSdkError] = useState<string | null>(null);
   const [orderAttempt, setOrderAttempt] = useState<{
     signature: string;
     orderIdempotencyKey: string;
     order: OrderDTO | null;
     paymentIdempotencyKey: string | null;
-  }>({
-    signature: "",
-    orderIdempotencyKey: "",
-    order: null,
-    paymentIdempotencyKey: null,
+  }>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.sessionStorage.getItem("auren-checkout-idempotency");
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            signature?: string;
+            orderIdempotencyKey?: string;
+            paymentIdempotencyKey?: string | null;
+          };
+          if (parsed.signature && parsed.orderIdempotencyKey) {
+            return {
+              signature: parsed.signature,
+              orderIdempotencyKey: parsed.orderIdempotencyKey,
+              order: null,
+              paymentIdempotencyKey: parsed.paymentIdempotencyKey ?? null,
+            };
+          }
+        }
+      } catch {
+        // ignore storage parse failure
+      }
+    }
+    return {
+      signature: "",
+      orderIdempotencyKey: "",
+      order: null,
+      paymentIdempotencyKey: null,
+    };
   });
 
   const formatPrice = (amount: number) =>
@@ -229,6 +260,8 @@ export const CheckoutClient: React.FC = () => {
     register,
     handleSubmit,
     control,
+    setValue,
+    getValues,
     formState: { errors, submitCount },
   } = useForm<CheckoutFormValues>({
     resolver: zodResolver(checkoutSchema),
@@ -248,13 +281,45 @@ export const CheckoutClient: React.FC = () => {
       deliveryTier: "white-glove",
       deliveryWindow: "morning",
       deliveryNotes: "",
-      paymentMethod: "cod",
+      paymentMethod: "card",
       acceptTerms: false,
     },
   });
 
   const selectedDeliveryTier = useWatch({ control, name: "deliveryTier" });
   const selectedPaymentMethod = useWatch({ control, name: "paymentMethod" });
+  const watchedPostalCode = useWatch({ control, name: "postalCode" });
+  const watchedCity = useWatch({ control, name: "city" });
+  const watchedState = useWatch({ control, name: "state" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchPublicStoreConfig(controller.signal)
+      .then((cfg) => setStoreConfig(cfg))
+      .catch(() => {
+        // Quote endpoint also enforces and reports storeConfig readiness
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    if (!getValues("firstName") && user.firstName) {
+      setValue("firstName", user.firstName, { shouldDirty: false });
+    }
+    if (!getValues("lastName") && user.lastName) {
+      setValue("lastName", user.lastName, { shouldDirty: false });
+    }
+    if (!getValues("email") && user.email) {
+      setValue("email", user.email, { shouldDirty: false });
+    }
+    if (!getValues("phone") && user.phone) {
+      setValue("phone", user.phone, { shouldDirty: false });
+    }
+    if (!getValues("studioName") && user.studioName) {
+      setValue("studioName", user.studioName, { shouldDirty: false });
+    }
+  }, [user, getValues, setValue]);
 
   const itemCount = getCartItemCount(items);
   const deliveryOptions = commerce.deliveryTiers;
@@ -283,7 +348,7 @@ export const CheckoutClient: React.FC = () => {
   );
 
   useEffect(() => {
-    if (!hasHydrated || items.length === 0 || hasLegacyCartItems) {
+    if (!hasHydrated || !hasLoaded || items.length === 0 || hasLegacyCartItems) {
       return;
     }
 
@@ -295,10 +360,23 @@ export const CheckoutClient: React.FC = () => {
       }
     });
 
+    const cleanPin = watchedPostalCode?.replace(/\s+/g, "").trim();
+    const validPin = cleanPin && INDIAN_PIN_REGEX.test(cleanPin) ? cleanPin : undefined;
+
     fetchCheckoutQuote(
       {
         items: quoteItemsPayload,
         deliveryTier: selectedDeliveryTier,
+        ...(validPin || watchedCity?.trim() || watchedState?.trim()
+          ? {
+              shippingAddress: {
+                ...(watchedCity?.trim().length >= 2 ? { city: watchedCity.trim() } : {}),
+                ...(watchedState?.trim().length >= 2 ? { state: watchedState.trim() } : {}),
+                ...(validPin ? { postalCode: validPin } : {}),
+                country: "India",
+              },
+            }
+          : {}),
       },
       controller.signal
     )
@@ -323,7 +401,18 @@ export const CheckoutClient: React.FC = () => {
       });
 
     return () => controller.abort();
-  }, [hasHydrated, hasLegacyCartItems, items.length, quoteItemsPayload, selectedDeliveryTier]);
+  }, [
+    hasHydrated,
+    hasLoaded,
+    hasLegacyCartItems,
+    items.length,
+    quoteItemsPayload,
+    selectedDeliveryTier,
+    watchedPostalCode,
+    watchedCity,
+    watchedState,
+    quoteRefreshTick,
+  ]);
 
   const activeQuote = items.length > 0 && !hasLegacyCartItems ? quote : null;
   const activeQuoteError =
@@ -344,6 +433,30 @@ export const CheckoutClient: React.FC = () => {
       activeQuote?.canInitiatePayment &&
       payableTotalPaise !== null
   );
+
+  const codConfig = storeConfig?.cod;
+  const isCodEligible = Boolean(
+    codConfig?.isApproved &&
+      codConfig?.isEnabled &&
+      (codConfig.maxOrderTotalPaise === null ||
+        payableTotalPaise === null ||
+        payableTotalPaise <= codConfig.maxOrderTotalPaise)
+  );
+  const codDisabledReason = !storeConfig
+    ? "Checking Cash on Delivery availability..."
+    : !codConfig?.isApproved || !codConfig?.isEnabled
+      ? "Cash on Delivery is currently disabled by store configuration."
+      : codConfig.maxOrderTotalPaise !== null &&
+          payableTotalPaise !== null &&
+          payableTotalPaise > codConfig.maxOrderTotalPaise
+        ? `Cash on Delivery is available only for orders up to ${formatPaise(codConfig.maxOrderTotalPaise)}.`
+        : null;
+
+  useEffect(() => {
+    if (storeConfig && !isCodEligible && selectedPaymentMethod === "cod") {
+      setValue("paymentMethod", "card", { shouldDirty: false });
+    }
+  }, [storeConfig, isCodEligible, selectedPaymentMethod, setValue]);
 
   const hasValidationErrors =
     submitCount > 0 && Object.keys(errors).length > 0;
@@ -366,6 +479,13 @@ export const CheckoutClient: React.FC = () => {
       return;
     }
 
+    if (data.paymentMethod === "cod" && !isCodEligible) {
+      setSubmissionError(
+        codDisabledReason || "Cash on Delivery is not eligible for this order."
+      );
+      return;
+    }
+
     if (sdkError && data.paymentMethod !== "cod") {
       setSubmissionError(sdkError);
       return;
@@ -379,6 +499,16 @@ export const CheckoutClient: React.FC = () => {
         sameSignature && orderAttempt.orderIdempotencyKey
           ? orderAttempt.orderIdempotencyKey
           : createClientIdempotencyKey();
+
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(
+          "auren-checkout-idempotency",
+          JSON.stringify({
+            signature: cartSignature,
+            orderIdempotencyKey,
+          })
+        );
+      }
 
       let activeOrder = sameSignature ? orderAttempt.order : null;
       if (!activeOrder) {
@@ -419,6 +549,14 @@ export const CheckoutClient: React.FC = () => {
       }
 
       if (data.paymentMethod === "cod") {
+        if (
+          activeOrder.orderStatus !== "placed" ||
+          activeOrder.paymentStatus !== "cod_pending"
+        ) {
+          throw new Error(
+            "Unexpected COD order state returned by server. Please check your order status."
+          );
+        }
         const snapshot: OrderConfirmationSnapshot = {
           orderReference: activeOrder.orderReference,
           items: [...items],
@@ -436,8 +574,9 @@ export const CheckoutClient: React.FC = () => {
           customer: data,
         };
         setOrderConfirmation(snapshot);
-        clearCart();
+        await clearCart();
         if (typeof window !== "undefined") {
+          window.sessionStorage.removeItem("auren-checkout-idempotency");
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
         return;
@@ -455,6 +594,16 @@ export const CheckoutClient: React.FC = () => {
           order: activeOrder,
           paymentIdempotencyKey,
         });
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem(
+            "auren-checkout-idempotency",
+            JSON.stringify({
+              signature: cartSignature,
+              orderIdempotencyKey,
+              paymentIdempotencyKey,
+            })
+          );
+        }
       }
 
       const paymentSession = await initiatePayment(
@@ -485,6 +634,9 @@ export const CheckoutClient: React.FC = () => {
         );
       }
     } catch (error) {
+      if (error instanceof ApiClientError && error.statusCode === 409) {
+        setQuoteRefreshTick((t) => t + 1);
+      }
       setSubmissionError(
         error instanceof Error
           ? error.message
@@ -530,7 +682,7 @@ export const CheckoutClient: React.FC = () => {
             />
           </div>
 
-          {!hasHydrated ? (
+          {!hasHydrated || !hasLoaded ? (
             <CheckoutSkeleton />
           ) : orderConfirmation ? (
             /* ============================================================= */
@@ -1398,20 +1550,25 @@ export const CheckoutClient: React.FC = () => {
                         {
                           id: "cod" as const,
                           label: "Cash on Delivery (COD)",
-                          sub: "Pay at Delivery",
+                          sub: isCodEligible
+                            ? "Pay at Delivery"
+                            : "Currently Unavailable",
                           icon: Banknote,
+                          disabled: !isCodEligible,
                         },
                         {
                           id: "card" as const,
-                          label: "Card",
+                          label: "Card (Cashfree Sandbox)",
                           sub: "Credit / Debit Card",
                           icon: CreditCard,
+                          disabled: false,
                         },
                         {
                           id: "upi" as const,
-                          label: "UPI",
+                          label: "UPI (Cashfree Sandbox)",
                           sub: "Instant UPI Apps",
                           icon: Smartphone,
+                          disabled: false,
                         },
                       ].map((method) => {
                         const Icon = method.icon;
@@ -1420,15 +1577,21 @@ export const CheckoutClient: React.FC = () => {
                           <label
                             key={method.id}
                             className={cn(
-                              "flex items-start gap-2.5 p-3.5 rounded-card border transition-all cursor-pointer",
-                              active
+                              "flex items-start gap-2.5 p-3.5 rounded-card border transition-all",
+                              method.disabled
+                                ? "opacity-50 cursor-not-allowed bg-surface-subtle/40 border-border"
+                                : "cursor-pointer",
+                              !method.disabled && active
                                 ? "bg-surface-subtle/80 border-primary ring-1 ring-primary/20"
-                                : "bg-background/60 border-border hover:border-border-hover"
+                                : !method.disabled
+                                  ? "bg-background/60 border-border hover:border-border-hover"
+                                  : ""
                             )}
                           >
                             <input
                               type="radio"
                               value={method.id}
+                              disabled={method.disabled}
                               {...register("paymentMethod")}
                               className="sr-only"
                             />
@@ -1451,6 +1614,12 @@ export const CheckoutClient: React.FC = () => {
                       })}
                     </div>
 
+                    {!isCodEligible && codDisabledReason && (
+                      <p className="text-[11px] text-text-muted">
+                        {codDisabledReason}
+                      </p>
+                    )}
+
                     {/* Payment Method Description Panels (Zero Card Data Collection) */}
                     {selectedPaymentMethod === "cod" && (
                       <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-2 text-xs text-text-muted animate-fadeIn">
@@ -1458,7 +1627,7 @@ export const CheckoutClient: React.FC = () => {
                           Cash on Delivery (COD)
                         </p>
                         <p className="font-light leading-relaxed">
-                          Settle your balance at your doorstep upon delivery inspection. COD eligibility and any applicable order limits will be confirmed once live order processing is enabled.
+                          Settle your balance at your doorstep upon delivery inspection, subject to store COD approval and order total limits.
                         </p>
                       </div>
                     )}
@@ -1466,10 +1635,10 @@ export const CheckoutClient: React.FC = () => {
                     {selectedPaymentMethod === "card" && (
                       <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-2 text-xs text-text-muted animate-fadeIn">
                         <p className="font-medium text-primary">
-                          Credit or Debit Card (Visa / Mastercard / RuPay)
+                          Credit or Debit Card via Cashfree Sandbox
                         </p>
                         <p className="font-light leading-relaxed">
-                          Card authorization will be processed securely through our payment gateway when backend checkout is connected. No card numbers or security details are collected or stored on this preview.
+                          You will be redirected to Cashfree&apos;s encrypted sandbox payment page to authorize your card. No card numbers or CVV details are collected or stored here.
                         </p>
                       </div>
                     )}
@@ -1477,10 +1646,10 @@ export const CheckoutClient: React.FC = () => {
                     {selectedPaymentMethod === "upi" && (
                       <div className="p-4 sm:p-5 bg-surface-subtle/50 border border-border rounded-card space-y-2 text-xs text-text-muted animate-fadeIn">
                         <p className="font-medium text-primary">
-                          UPI Instant Payment (GPay / PhonePe / Paytm / BHIM)
+                          UPI Instant Payment via Cashfree Sandbox
                         </p>
                         <p className="font-light leading-relaxed">
-                          An encrypted UPI collect or QR prompt will open via our payment gateway once backend integration is connected. No UPI credentials are collected or stored here.
+                          An encrypted UPI collect or QR prompt will open in Cashfree&apos;s sandbox gateway. No UPI PINs or credentials are collected or stored here.
                         </p>
                       </div>
                     )}

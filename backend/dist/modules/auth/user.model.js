@@ -19,6 +19,6 @@ const UserSchema = new Schema({
         default: "customer",
     },
     isActive: { type: Boolean, default: true },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 UserSchema.index({ isActive: 1, role: 1 });
 export const UserModel = mongoose.models.User || mongoose.model("User", UserSchema);

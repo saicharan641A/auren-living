@@ -38,6 +38,14 @@ export interface OrderDTO {
     window?: string;
     notes?: string;
   };
+  shipment?: {
+    carrier: string;
+    trackingNumber: string;
+    trackingUrl?: string;
+    dispatchedAt?: string;
+    estimatedDelivery?: string;
+    notes?: string;
+  };
   poReference?: string;
   items: OrderItemDTO[];
   reservationExpiresAt: string | null;
@@ -63,6 +71,22 @@ export function serializeOrder(doc: OrderDocument): OrderDTO {
     customer: doc.customer,
     shippingAddress: doc.shippingAddress,
     delivery: doc.delivery,
+    ...(doc.shipment
+      ? {
+          shipment: {
+            carrier: doc.shipment.carrier,
+            trackingNumber: doc.shipment.trackingNumber,
+            ...(doc.shipment.trackingUrl ? { trackingUrl: doc.shipment.trackingUrl } : {}),
+            ...(doc.shipment.dispatchedAt
+              ? { dispatchedAt: doc.shipment.dispatchedAt.toISOString() }
+              : {}),
+            ...(doc.shipment.estimatedDelivery
+              ? { estimatedDelivery: doc.shipment.estimatedDelivery }
+              : {}),
+            ...(doc.shipment.notes ? { notes: doc.shipment.notes } : {}),
+          },
+        }
+      : {}),
     ...(doc.poReference ? { poReference: doc.poReference } : {}),
     items: doc.items.map((item) => ({
       productId: item.product.toString(),

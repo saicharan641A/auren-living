@@ -332,10 +332,15 @@ export function startOrderExpiryJob() {
         return;
     }
     expiryIntervalHandle = setInterval(() => {
-        if (expirySweepInFlight)
+        if (expirySweepInFlight || mongoose.connection.readyState !== 1)
             return;
         expirySweepInFlight = true;
-        void sweepExpiredOrderReservations().finally(() => {
+        void sweepExpiredOrderReservations()
+            .catch((err) => {
+            const message = err instanceof Error ? err.message : "Unknown sweep error";
+            console.error("Order expiry sweep failed:", message);
+        })
+            .finally(() => {
             expirySweepInFlight = false;
         });
     }, EXPIRY_SWEEP_INTERVAL_MS);

@@ -1,6 +1,7 @@
 import mongoose, { Types } from "mongoose";
 import { GUEST_CART_TTL_SECONDS } from "../../config/auth.js";
 import { ApiError } from "../../utils/apiError.js";
+import { isValidPaise } from "../../utils/money.js";
 import { generateSecureToken, hashTokenSha256 } from "../../utils/security.js";
 import { CategoryModel } from "../categories/category.model.js";
 import { ProductModel } from "../products/product.model.js";
@@ -78,6 +79,10 @@ async function loadValidatedVariant(productId, variantId) {
     }
     return { product, category, variant };
 }
+function isVariantPriceApproved(variant) {
+    return (variant.isPriceApproved === true &&
+        isValidPaise(variant.pricePaise, { allowZero: false }));
+}
 async function findExistingCart(actor) {
     if (actor.userId) {
         return CartModel.findOne({ user: actor.userId });
@@ -109,6 +114,9 @@ export async function getCartForActor(actor) {
 }
 export async function addCartItem(actor, input) {
     const { product, variant } = await loadValidatedVariant(input.productId, input.variantId);
+    if (!isVariantPriceApproved(variant)) {
+        throw ApiError.conflict("This product configuration is awaiting price approval and cannot be added to your bag", "CART_PRICE_NOT_APPROVED");
+    }
     return withCartConcurrencyRetry(async () => {
         let cart = await findExistingCart(actor);
         let newRawGuestToken;
@@ -165,6 +173,9 @@ export async function addCartItem(actor, input) {
 export async function updateCartItemQuantity(actor, itemId, quantity) {
     const { productId, variantId } = parseCartItemId(itemId);
     const { variant } = await loadValidatedVariant(productId, variantId);
+    if (!isVariantPriceApproved(variant)) {
+        throw ApiError.conflict("This product configuration is awaiting price approval and cannot be updated", "CART_PRICE_NOT_APPROVED");
+    }
     if (quantity > MAX_CART_ITEM_QUANTITY) {
         throw ApiError.badRequest(`Quantity cannot exceed ${MAX_CART_ITEM_QUANTITY} per item`, "MAX_QUANTITY_EXCEEDED", { maxQuantity: MAX_CART_ITEM_QUANTITY });
     }
@@ -262,7 +273,8 @@ async function applyGuestItemsToUserCart(userId, guestCart, session) {
             !category ||
             !category.isActive ||
             !variant ||
-            !variant.isActive) {
+            !variant.isActive ||
+            !isVariantPriceApproved(variant)) {
             skippedItems.push({
                 productId,
                 variantId: guestItem.variantId,

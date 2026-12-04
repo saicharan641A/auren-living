@@ -16,6 +16,22 @@ export function serializeOrder(doc) {
         customer: doc.customer,
         shippingAddress: doc.shippingAddress,
         delivery: doc.delivery,
+        ...(doc.shipment
+            ? {
+                shipment: {
+                    carrier: doc.shipment.carrier,
+                    trackingNumber: doc.shipment.trackingNumber,
+                    ...(doc.shipment.trackingUrl ? { trackingUrl: doc.shipment.trackingUrl } : {}),
+                    ...(doc.shipment.dispatchedAt
+                        ? { dispatchedAt: doc.shipment.dispatchedAt.toISOString() }
+                        : {}),
+                    ...(doc.shipment.estimatedDelivery
+                        ? { estimatedDelivery: doc.shipment.estimatedDelivery }
+                        : {}),
+                    ...(doc.shipment.notes ? { notes: doc.shipment.notes } : {}),
+                },
+            }
+            : {}),
         ...(doc.poReference ? { poReference: doc.poReference } : {}),
         items: doc.items.map((item) => ({
             productId: item.product.toString(),

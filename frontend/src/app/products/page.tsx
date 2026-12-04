@@ -1,6 +1,14 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Header,
   Footer,
@@ -10,7 +18,16 @@ import {
   QuickViewModal,
   Button,
 } from "@/components";
-import { MOCK_PRODUCTS } from "@/lib/mock-data";
+import {
+  getPublicProducts,
+  getPurchasableVariant,
+  isProductPurchasable,
+  mapProductSummaryToProduct,
+  type CatalogFacetsDTO,
+  type ListPublicProductsQuery,
+  type PublicProductSortOption,
+} from "@/lib/catalog-api";
+import { ApiClientError } from "@/lib/api";
 import { Product } from "@/types/product.types";
 import {
   SlidersHorizontal,
@@ -20,55 +37,134 @@ import {
   Sparkles,
   RotateCcw,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  AlertCircle,
 } from "lucide-react";
 import { useCartStore } from "@/store/cart.store";
 import { formatCurrency } from "@/lib/utils";
 import { useTheme } from "@/theme";
 
-type SortOption = "featured" | "price-asc" | "price-desc" | "rating" | "newest";
+const PAGE_LIMIT = 12;
+
+type PricePresetId =
+  | "all"
+  | "under-100000"
+  | "100000-200000"
+  | "200000-300000"
+  | "over-300000";
+
+function pricePresetToPaise(preset: PricePresetId): {
+  minPricePaise?: number;
+  maxPricePaise?: number;
+} {
+  switch (preset) {
+    case "under-100000":
+      return { maxPricePaise: 10_000_000 };
+    case "100000-200000":
+      return { minPricePaise: 10_000_000, maxPricePaise: 20_000_000 };
+    case "200000-300000":
+      return { minPricePaise: 20_000_000, maxPricePaise: 30_000_000 };
+    case "over-300000":
+      return { minPricePaise: 30_000_000 };
+    default:
+      return {};
+  }
+}
 
 export interface ShopPageProps {
   initialCategory?: string;
-  initialSort?: SortOption;
+  initialSort?: PublicProductSortOption;
 }
 
-export default function ProductsPage({
+function ProductsPageContent({
   initialCategory,
   initialSort = "featured",
 }: ShopPageProps) {
   const { commerce } = useTheme();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const addItem = useCartStore((state) => state.addItem);
 
   const priceRangeOptions = useMemo(() => {
     const { code, locale } = commerce.currency;
     const fmt = (val: number) => formatCurrency(val, code, locale);
     return [
-      { id: "all", label: "All Price Points", mobileLabel: "All Prices" },
-      { id: "under-1000", label: `Under ${fmt(1000)}`, mobileLabel: `Under ${fmt(1000)}` },
-      { id: "1000-2000", label: `${fmt(1000)} – ${fmt(2000)}`, mobileLabel: `${fmt(1000)} – ${fmt(2000)}` },
-      { id: "2000-3000", label: `${fmt(2000)} – ${fmt(3000)}`, mobileLabel: `${fmt(2000)} – ${fmt(3000)}` },
-      { id: "over-3000", label: `Over ${fmt(3000)}`, mobileLabel: `Over ${fmt(3000)}` },
+      { id: "all" as PricePresetId, label: "All Price Points" },
+      { id: "under-100000" as PricePresetId, label: `Under ${fmt(100000)}` },
+      {
+        id: "100000-200000" as PricePresetId,
+        label: `${fmt(100000)} – ${fmt(200000)}`,
+      },
+      {
+        id: "200000-300000" as PricePresetId,
+        label: `${fmt(200000)} – ${fmt(300000)}`,
+      },
+      { id: "over-300000" as PricePresetId, label: `Over ${fmt(300000)}` },
     ];
   }, [commerce.currency]);
 
-  // Filter States
+  // Initialize from URL params
   const [selectedCategory, setSelectedCategory] = useState<string>(
-    initialCategory || "All"
+    searchParams.get("category")?.toLowerCase() ||
+      initialCategory?.toLowerCase() ||
+      "all"
   );
-  const [selectedPriceRange, setSelectedPriceRange] = useState<string>("all");
-  const [selectedMaterial, setSelectedMaterial] = useState<string>("all");
-  const [onlySale, setOnlySale] = useState<boolean>(false);
-  const [onlyNew, setOnlyNew] = useState<boolean>(false);
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [sortBy, setSortBy] = useState<SortOption>(initialSort);
+  const [selectedSubCategory, setSelectedSubCategory] = useState<string>(
+    searchParams.get("subCategory")?.toLowerCase() || ""
+  );
+  const [selectedPriceRange, setSelectedPriceRange] = useState<PricePresetId>(
+    (searchParams.get("price") as PricePresetId) || "all"
+  );
+  const [selectedMaterial, setSelectedMaterial] = useState<string>(
+    searchParams.get("material") || "all"
+  );
+  const [onlySale, setOnlySale] = useState<boolean>(
+    searchParams.get("onlySale") === "true"
+  );
+  const [onlyNew, setOnlyNew] = useState<boolean>(
+    searchParams.get("onlyNew") === "true"
+  );
+  const [inStockOnly, setInStockOnly] = useState<boolean>(
+    searchParams.get("inStock") === "true"
+  );
+  const [searchInput, setSearchInput] = useState<string>(
+    searchParams.get("q") || ""
+  );
+  const [appliedSearch, setAppliedSearch] = useState<string>(
+    searchParams.get("q") || ""
+  );
+  const [sortBy, setSortBy] = useState<PublicProductSortOption>(
+    (searchParams.get("sort") as PublicProductSortOption) || initialSort
+  );
+  const [page, setPage] = useState<number>(() => {
+    const p = Number(searchParams.get("page"));
+    return Number.isInteger(p) && p >= 1 ? p : 1;
+  });
 
-  // Mobile Drawer State
+  // Backend response state
+  const [products, setProducts] = useState<Product[]>([]);
+  const [facets, setFacets] = useState<CatalogFacetsDTO>({
+    categories: [],
+    materials: [],
+  });
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: PAGE_LIMIT,
+    totalPages: 1,
+  });
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  // Mobile Drawer & Toast
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
-
-  // Cart & Wishlist Interaction States
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -77,10 +173,152 @@ export default function ProductsPage({
     }, 3200);
   };
 
-  const handleAddToCart = (product: Product, quantity = 1, selectedColor?: string) => {
-    addItem(product, quantity, selectedColor);
-    const colorNotice = selectedColor ? ` (${selectedColor})` : "";
-    showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
+  // Debounce search input -> appliedSearch (reset page to 1)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (searchInput.trim() !== appliedSearch) {
+        setAppliedSearch(searchInput.trim());
+        setPage(1);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, appliedSearch]);
+
+  // Sync URL query params
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (selectedCategory !== "all") params.set("category", selectedCategory);
+    if (selectedSubCategory) params.set("subCategory", selectedSubCategory);
+    if (selectedPriceRange !== "all") params.set("price", selectedPriceRange);
+    if (selectedMaterial !== "all") params.set("material", selectedMaterial);
+    if (onlySale) params.set("onlySale", "true");
+    if (onlyNew) params.set("onlyNew", "true");
+    if (inStockOnly) params.set("inStock", "true");
+    if (appliedSearch) params.set("q", appliedSearch);
+    if (sortBy !== "featured") params.set("sort", sortBy);
+    if (page > 1) params.set("page", String(page));
+
+    const qs = params.toString();
+    router.replace(qs ? `/products?${qs}` : "/products", { scroll: false });
+  }, [
+    selectedCategory,
+    selectedSubCategory,
+    selectedPriceRange,
+    selectedMaterial,
+    onlySale,
+    onlyNew,
+    inStockOnly,
+    appliedSearch,
+    sortBy,
+    page,
+    router,
+  ]);
+
+  const fetchCatalog = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
+    const { minPricePaise, maxPricePaise } =
+      pricePresetToPaise(selectedPriceRange);
+
+    const query: ListPublicProductsQuery = {
+      ...(selectedCategory !== "all" ? { category: selectedCategory } : {}),
+      ...(selectedSubCategory ? { subCategory: selectedSubCategory } : {}),
+      ...(minPricePaise !== undefined ? { minPricePaise } : {}),
+      ...(maxPricePaise !== undefined ? { maxPricePaise } : {}),
+      ...(selectedMaterial !== "all" ? { material: selectedMaterial } : {}),
+      ...(onlySale ? { onlySale: true } : {}),
+      ...(onlyNew ? { onlyNew: true } : {}),
+      ...(inStockOnly ? { inStock: true } : {}),
+      ...(appliedSearch ? { q: appliedSearch } : {}),
+      sort: sortBy,
+      page,
+      limit: PAGE_LIMIT,
+    };
+
+    try {
+      const res = await getPublicProducts(query, controller.signal);
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+
+      setProducts(res.products.map(mapProductSummaryToProduct));
+      setFacets(res.facets);
+      setPagination(res.pagination);
+      setApiError(null);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+      setApiError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load catalog products. Please try again."
+      );
+    } finally {
+      if (!controller.signal.aborted && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [
+    selectedCategory,
+    selectedSubCategory,
+    selectedPriceRange,
+    selectedMaterial,
+    onlySale,
+    onlyNew,
+    inStockOnly,
+    appliedSearch,
+    sortBy,
+    page,
+  ]);
+
+  useEffect(() => {
+    async function load() {
+      await fetchCatalog();
+    }
+    void load();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [fetchCatalog]);
+
+  const handleAddToCart = async (
+    product: Product,
+    quantity = 1,
+    selectedColor?: string,
+    variantId?: string
+  ) => {
+    if (!isProductPurchasable(product)) {
+      showToast(`"${product.name}" is currently unavailable for purchase.`);
+      return;
+    }
+    const preferred = variantId
+      ? product.variants?.find((v) => v.variantId === variantId)
+      : product.variants?.find((v) => v.name === selectedColor);
+    const purchasableVariant = getPurchasableVariant(
+      product,
+      preferred?.variantId
+    );
+    if (product.variants && product.variants.length > 0 && !purchasableVariant) {
+      showToast(`Selected finish for "${product.name}" is currently unavailable.`);
+      return;
+    }
+    const res = await addItem(
+      product,
+      quantity,
+      purchasableVariant?.name || selectedColor,
+      purchasableVariant?.variantId
+    );
+    if (!res.ok) {
+      showToast(res.error || "Unable to add this piece to your Sanctuary Bag.");
+      return;
+    }
+    const colorNotice =
+      purchasableVariant?.name || selectedColor
+        ? ` (${purchasableVariant?.name || selectedColor})`
+        : "";
+    showToast(
+      `Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`
+    );
   };
 
   const handleQuickView = (product: Product) => {
@@ -88,138 +326,41 @@ export default function ProductsPage({
     setIsQuickViewOpen(true);
   };
 
-  // Categories list with counts
-  const categories = useMemo(() => {
-    return ["All", "Living", "Dining", "Bedroom", "Lighting", "Objects"];
-  }, []);
-
-  // Materials extracted from data
-  const materials = useMemo(() => {
-    return [
-      "All",
-      "Roman Travertine",
-      "French White Oak",
-      "Textured Bouclé",
-      "Spanish Alabaster",
-      "Bronze",
-      "Italian Marble",
-      "Volcanic Stoneware",
-    ];
-  }, []);
-
-  // Filter and Sort Pipeline
-  const filteredProducts = useMemo(() => {
-    let result = [...MOCK_PRODUCTS];
-
-    // 1. Category Filter
-    if (selectedCategory !== "All") {
-      result = result.filter(
-        (p) => p.category.toLowerCase() === selectedCategory.toLowerCase()
-      );
-    }
-
-    // 2. Price Range Filter
-    if (selectedPriceRange !== "all") {
-      if (selectedPriceRange === "under-1000") {
-        result = result.filter((p) => p.price < 1000);
-      } else if (selectedPriceRange === "1000-2000") {
-        result = result.filter((p) => p.price >= 1000 && p.price <= 2000);
-      } else if (selectedPriceRange === "2000-3000") {
-        result = result.filter((p) => p.price > 2000 && p.price <= 3000);
-      } else if (selectedPriceRange === "over-3000") {
-        result = result.filter((p) => p.price > 3000);
-      }
-    }
-
-    // 3. Material Filter
-    if (selectedMaterial !== "all") {
-      result = result.filter((p) =>
-        p.materials?.some((m) =>
-          m.toLowerCase().includes(selectedMaterial.toLowerCase())
-        )
-      );
-    }
-
-    // 4. On Sale Filter
-    if (onlySale) {
-      result = result.filter(
-        (p) => p.originalPrice !== undefined && p.originalPrice > p.price
-      );
-    }
-
-    // 5. New Arrivals Filter
-    if (onlyNew) {
-      result = result.filter((p) => p.isNewArrival);
-    }
-
-    // 6. Live Search Query
-    if (searchQuery.trim().length > 0) {
-      const q = searchQuery.toLowerCase().trim();
-      result = result.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.subtitle?.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
-          p.materials?.some((m) => m.toLowerCase().includes(q))
-      );
-    }
-
-    // 7. Sorting
-    switch (sortBy) {
-      case "price-asc":
-        result.sort((a, b) => a.price - b.price);
-        break;
-      case "price-desc":
-        result.sort((a, b) => b.price - a.price);
-        break;
-      case "rating":
-        result.sort((a, b) => (b.rating || 0) - (a.rating || 0));
-        break;
-      case "newest":
-        result.sort((a, b) => (b.isNewArrival ? 1 : 0) - (a.isNewArrival ? 1 : 0));
-        break;
-      case "featured":
-      default:
-        result.sort((a, b) => (b.isBestseller ? 1 : 0) - (a.isBestseller ? 1 : 0));
-        break;
-    }
-
-    return result;
-  }, [
-    selectedCategory,
-    selectedPriceRange,
-    selectedMaterial,
-    onlySale,
-    onlyNew,
-    searchQuery,
-    sortBy,
-  ]);
-
-  // Count active filters
-  const activeFilterCount =
-    (selectedCategory !== "All" ? 1 : 0) +
-    (selectedPriceRange !== "all" ? 1 : 0) +
-    (selectedMaterial !== "all" ? 1 : 0) +
-    (onlySale ? 1 : 0) +
-    (onlyNew ? 1 : 0) +
-    (searchQuery.trim().length > 0 ? 1 : 0);
-
   const resetFilters = () => {
-    setSelectedCategory("All");
+    setSelectedCategory("all");
+    setSelectedSubCategory("");
     setSelectedPriceRange("all");
     setSelectedMaterial("all");
     setOnlySale(false);
     setOnlyNew(false);
-    setSearchQuery("");
+    setInStockOnly(false);
+    setSearchInput("");
+    setAppliedSearch("");
     setSortBy("featured");
+    setPage(1);
   };
+
+  const activeFiltersCount = [
+    selectedCategory !== "all",
+    Boolean(selectedSubCategory),
+    selectedPriceRange !== "all",
+    selectedMaterial !== "all",
+    onlySale,
+    onlyNew,
+    inStockOnly,
+    appliedSearch.trim() !== "",
+  ].filter(Boolean).length;
+
+  const selectedCategoryName =
+    selectedCategory === "all"
+      ? "Curated Collection"
+      : facets.categories.find((c) => c.slug === selectedCategory)?.name ||
+        selectedCategory;
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
-      {/* Header */}
       <Header />
 
-      {/* Floating Toast */}
       {toastMessage && (
         <aside
           aria-live="polite"
@@ -230,96 +371,89 @@ export default function ProductsPage({
         </aside>
       )}
 
-      <main className="flex-1 py-8 sm:py-12">
+      <main className="flex-1 py-10 sm:py-16">
         <Container size="2xl">
-          {/* Breadcrumb */}
-          <div className="mb-6">
-            <Breadcrumb
-              items={[
-                { label: "Furnishings", href: "/products" },
-                ...(selectedCategory !== "All"
-                  ? [{ label: selectedCategory, isCurrent: true }]
-                  : [{ label: "All Collections", isCurrent: true }]),
-              ]}
-            />
-          </div>
-
-          {/* Page Heading & Narrative */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-border">
-            <div className="max-w-2xl">
-              <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.25em] text-accent block mb-2">
-                Curated Catalog • 2026
-              </span>
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-normal font-heading text-primary tracking-tight">
-                {selectedCategory === "All"
-                  ? "Architectural Furnishings"
-                  : `${selectedCategory} Sanctuaries`}
+          <div className="mb-8 pb-8 border-b border-border flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div>
+              <Breadcrumb
+                items={[
+                  { label: "Home", href: "/" },
+                  { label: "Shop All", href: "/products" },
+                  ...(selectedCategory !== "all"
+                    ? [{ label: selectedCategoryName }]
+                    : []),
+                ]}
+                className="mb-4"
+              />
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-normal font-heading text-primary tracking-tight capitalize">
+                {selectedCategoryName}
               </h1>
-              <p className="mt-3 text-xs sm:text-sm text-text-muted font-light leading-relaxed">
-                Honest materials, sculptural geometry, and timeless proportions. Every piece is handcrafted in limited European runs with zero synthetic composites.
+              <p className="mt-2.5 text-sm sm:text-base text-text-muted font-light max-w-xl">
+                Architectural furniture, sculpted lighting, and stone artifacts
+                engineered to elevate living sanctuaries.
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
-              <span className="text-xs uppercase tracking-widest text-text-muted font-medium bg-surface px-3 py-1.5 rounded-badge border border-border">
-                {filteredProducts.length} {filteredProducts.length === 1 ? "Piece" : "Pieces"} Available
-              </span>
+            <div className="text-xs text-text-muted font-medium uppercase tracking-widest tabular-nums">
+              {pagination.total} {pagination.total === 1 ? "Artifact" : "Artifacts"}
             </div>
           </div>
 
-          {/* Control Bar: Search, Mobile Filter Trigger, Sort */}
-          <div className="py-6 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 border-b border-border">
-            {/* Live Search Input */}
+          {/* Search & Sort Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
             <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted stroke-[1.5]" />
+              <Search className="w-4 h-4 text-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search collection by piece, finish, or stone..."
-                className="w-full pl-10 pr-9 py-2.5 bg-surface border border-border rounded-input text-xs text-primary placeholder:text-text-muted/60 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-colors"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search pieces, materials, or titles..."
+                className="w-full h-11 pl-10 pr-9 bg-surface border border-border rounded-btn text-sm text-primary placeholder:text-text-muted/60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"
               />
-              {searchQuery && (
+              {searchInput && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary p-0.5"
+                  onClick={() => {
+                    setSearchInput("");
+                    setAppliedSearch("");
+                    setPage(1);
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
-            <div className="flex items-center justify-between md:justify-end gap-3">
-              {/* Mobile Filter Button */}
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setIsMobileFilterOpen(true)}
-                className="lg:hidden flex items-center gap-2 px-4 py-2.5 bg-surface border border-border rounded-btn text-xs font-medium text-text-main hover:bg-surface-subtle transition-colors"
+                className="lg:hidden flex items-center gap-2 h-11 px-4 bg-surface border border-border rounded-btn text-xs font-medium uppercase tracking-widest text-primary hover:bg-surface-subtle transition-colors"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Filters</span>
-                {activeFilterCount > 0 && (
-                  <span className="ml-1 w-4 h-4 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold flex items-center justify-center">
-                    {activeFilterCount}
+                {activeFiltersCount > 0 && (
+                  <span className="w-4 h-4 rounded-full bg-accent text-accent-foreground text-[10px] flex items-center justify-center font-semibold">
+                    {activeFiltersCount}
                   </span>
                 )}
               </button>
 
-              {/* Sort Dropdown */}
-              <div className="flex items-center gap-2 bg-surface border border-border rounded-btn px-3 py-2">
-                <ArrowUpDown className="w-3.5 h-3.5 text-text-muted stroke-[1.5]" />
-                <label htmlFor="sort-select" className="text-[11px] uppercase tracking-wider text-text-muted font-medium shrink-0">
-                  Sort:
-                </label>
+              <div className="relative flex items-center">
+                <ArrowUpDown className="w-3.5 h-3.5 text-text-muted absolute left-3.5 pointer-events-none" />
                 <select
-                  id="sort-select"
+                  aria-label="Sort products by"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortOption)}
-                  className="bg-transparent text-xs font-medium text-primary focus:outline-none cursor-pointer pr-1"
+                  onChange={(e) => {
+                    setSortBy(e.target.value as PublicProductSortOption);
+                    setPage(1);
+                  }}
+                  className="h-11 pl-9 pr-8 bg-surface border border-border rounded-btn text-xs font-medium uppercase tracking-widest text-primary appearance-none focus:outline-none focus:border-primary cursor-pointer"
                 >
                   <option value="featured">Featured Curations</option>
-                  <option value="newest">Newest Releases</option>
+                  <option value="newest">Newest Arrivals</option>
                   <option value="price-asc">Price: Low to High</option>
                   <option value="price-desc">Price: High to Low</option>
                   <option value="rating">Highest Rated</option>
@@ -328,419 +462,472 @@ export default function ProductsPage({
             </div>
           </div>
 
-          {/* Active Filter Pills Bar */}
-          {activeFilterCount > 0 && (
-            <div className="py-3 flex items-center flex-wrap gap-2 border-b border-border/70 text-xs animate-fadeIn">
-              <span className="text-[11px] uppercase tracking-widest text-text-muted font-medium mr-1">
-                Active Filters:
-              </span>
-
-              {selectedCategory !== "All" && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
-                  <span>Category: {selectedCategory}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory("All")}
-                    className="hover:text-accent"
-                    aria-label={`Remove category filter for ${selectedCategory}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-
-              {selectedPriceRange !== "all" && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
-                  <span>
-                    Price:{" "}
-                    {priceRangeOptions.find((r) => r.id === selectedPriceRange)?.label ||
-                      selectedPriceRange}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
+            {/* Desktop Sidebar Filters */}
+            <aside className="hidden lg:block lg:col-span-3 space-y-8 pr-4 border-r border-border/60">
+              {activeFiltersCount > 0 && (
+                <div className="pb-4 border-b border-border flex items-center justify-between">
+                  <span className="text-[11px] uppercase tracking-widest font-semibold text-accent">
+                    Active Filters ({activeFiltersCount})
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedPriceRange("all")}
-                    className="hover:text-accent"
-                    aria-label="Remove price filter"
+                    onClick={resetFilters}
+                    className="flex items-center gap-1 text-[11px] text-text-muted hover:text-primary transition-colors cursor-pointer"
                   >
-                    <X className="w-3 h-3" />
+                    <RotateCcw className="w-3 h-3" />
+                    Reset All
                   </button>
-                </span>
+                </div>
               )}
 
-              {selectedMaterial !== "all" && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
-                  <span>Material: {selectedMaterial}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMaterial("all")}
-                    className="hover:text-accent"
-                    aria-label={`Remove material filter for ${selectedMaterial}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-
-              {onlySale && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
-                  <span>Special Offers Only</span>
-                  <button
-                    type="button"
-                    onClick={() => setOnlySale(false)}
-                    className="hover:text-accent"
-                    aria-label="Remove sale filter"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-
-              {onlyNew && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
-                  <span>New Arrivals Only</span>
-                  <button
-                    type="button"
-                    onClick={() => setOnlyNew(false)}
-                    className="hover:text-accent"
-                    aria-label="Remove new arrivals filter"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-
-              {searchQuery && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-badge bg-surface border border-border text-xs text-primary">
-                  <span>Keyword: &ldquo;{searchQuery}&rdquo;</span>
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="hover:text-accent"
-                    aria-label="Remove search query filter"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wider text-accent hover:underline font-medium ml-2 cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset All</span>
-              </button>
-            </div>
-          )}
-
-          {/* Main Content Layout: Sidebar + Product Grid */}
-          <div className="pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-            {/* Desktop Filters Sidebar */}
-            <aside aria-label="Catalog Filters" className="hidden lg:block lg:col-span-3 space-y-8 sticky top-28">
-              {/* Category Filter */}
-              <div className="space-y-3 pb-6 border-b border-border">
-                <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                  Categories
+              {/* Categories */}
+              <div>
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-4">
+                  Living Space
                 </h3>
-                <div className="space-y-1">
-                  {categories.map((cat) => {
-                    const count =
-                      cat === "All"
-                        ? MOCK_PRODUCTS.length
-                        : MOCK_PRODUCTS.filter(
-                            (p) => p.category.toLowerCase() === cat.toLowerCase()
-                          ).length;
-
-                    return (
+                <ul className="space-y-2">
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory("all");
+                        setSelectedSubCategory("");
+                        setPage(1);
+                      }}
+                      className={`w-full flex items-center justify-between py-1 text-xs transition-colors cursor-pointer ${
+                        selectedCategory === "all"
+                          ? "text-primary font-semibold"
+                          : "text-text-muted hover:text-primary"
+                      }`}
+                    >
+                      <span>All Spaces</span>
+                    </button>
+                  </li>
+                  {facets.categories.map((cat) => (
+                    <li key={cat.slug}>
                       <button
-                        key={cat}
                         type="button"
-                        onClick={() => setSelectedCategory(cat)}
-                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-btn text-xs transition-colors text-left cursor-pointer ${
-                          selectedCategory === cat
-                            ? "bg-surface font-semibold text-primary shadow-subtle border border-border"
-                            : "text-text-muted hover:text-primary hover:bg-surface-subtle"
+                        onClick={() => {
+                          setSelectedCategory(cat.slug);
+                          setSelectedSubCategory("");
+                          setPage(1);
+                        }}
+                        className={`w-full flex items-center justify-between py-1 text-xs transition-colors cursor-pointer ${
+                          selectedCategory === cat.slug
+                            ? "text-primary font-semibold"
+                            : "text-text-muted hover:text-primary"
                         }`}
                       >
-                        <span>{cat}</span>
-                        <span className="text-[11px] font-mono text-text-muted/70">
-                          {count}
+                        <span>{cat.name}</span>
+                        <span className="text-[11px] opacity-60 tabular-nums">
+                          ({cat.count})
                         </span>
                       </button>
-                    );
-                  })}
-                </div>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
-              {/* Price Range Filter */}
-              <div className="space-y-3 pb-6 border-b border-border">
-                <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                  Price Range
+              {/* Price Range */}
+              <div className="pt-6 border-t border-border/60">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-4">
+                  Price Range (Approved)
                 </h3>
-                <div className="space-y-1 text-xs">
+                <div className="space-y-2.5">
                   {priceRangeOptions.map((range) => (
                     <label
                       key={range.id}
-                      className="flex items-center gap-2.5 py-1 px-2 rounded-btn cursor-pointer hover:bg-surface-subtle text-text-main"
+                      className="flex items-center gap-2.5 text-xs text-text-muted hover:text-primary cursor-pointer"
                     >
                       <input
                         type="radio"
-                        name="price-filter"
+                        name="priceRange"
                         checked={selectedPriceRange === range.id}
-                        onChange={() => setSelectedPriceRange(range.id)}
-                        className="accent-primary w-3.5 h-3.5"
+                        onChange={() => {
+                          setSelectedPriceRange(range.id);
+                          setPage(1);
+                        }}
+                        className="accent-accent"
                       />
-                      <span>{range.label}</span>
+                      <span
+                        className={
+                          selectedPriceRange === range.id
+                            ? "text-primary font-medium"
+                            : ""
+                        }
+                      >
+                        {range.label}
+                      </span>
                     </label>
                   ))}
                 </div>
               </div>
 
-              {/* Material Filter */}
-              <div className="space-y-3 pb-6 border-b border-border">
-                <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                  Raw Materiality
-                </h3>
-                <div className="space-y-1 text-xs">
-                  {materials.map((mat) => (
-                    <label
-                      key={mat}
-                      className="flex items-center gap-2.5 py-1 px-2 rounded-btn cursor-pointer hover:bg-surface-subtle text-text-main"
+              {/* Materiality */}
+              {facets.materials.length > 0 && (
+                <div className="pt-6 border-t border-border/60">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-4">
+                    Materiality
+                  </h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMaterial("all");
+                        setPage(1);
+                      }}
+                      className={`px-2.5 py-1 text-[11px] rounded-btn border transition-colors cursor-pointer ${
+                        selectedMaterial === "all"
+                          ? "bg-primary text-primary-foreground border-primary font-medium"
+                          : "bg-surface border-border text-text-muted hover:text-primary hover:border-border-hover"
+                      }`}
                     >
-                      <input
-                        type="radio"
-                        name="material-filter"
-                        checked={
-                          mat === "All"
-                            ? selectedMaterial === "all"
-                            : selectedMaterial.toLowerCase() === mat.toLowerCase()
-                        }
-                        onChange={() =>
-                          setSelectedMaterial(mat === "All" ? "all" : mat)
-                        }
-                        className="accent-primary w-3.5 h-3.5"
-                      />
-                      <span>{mat}</span>
-                    </label>
-                  ))}
+                      All
+                    </button>
+                    {facets.materials.map((mat) => (
+                      <button
+                        key={mat}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMaterial(mat);
+                          setPage(1);
+                        }}
+                        className={`px-2.5 py-1 text-[11px] rounded-btn border transition-colors cursor-pointer ${
+                          selectedMaterial === mat
+                            ? "bg-primary text-primary-foreground border-primary font-medium"
+                            : "bg-surface border-border text-text-muted hover:text-primary hover:border-border-hover"
+                        }`}
+                      >
+                        {mat}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Special Toggles (Sale / New) */}
-              <div className="space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                  Curated Editions
+              {/* Collections & Availability */}
+              <div className="pt-6 border-t border-border/60 space-y-3">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-3">
+                  Curated Flags
                 </h3>
-                <div className="space-y-2 text-xs">
-                  <label className="flex items-center gap-2.5 py-1 px-2 rounded-btn cursor-pointer hover:bg-surface-subtle text-text-main">
-                    <input
-                      type="checkbox"
-                      checked={onlyNew}
-                      onChange={(e) => setOnlyNew(e.target.checked)}
-                      className="accent-primary w-3.5 h-3.5 rounded"
-                    />
-                    <span>New Arrivals Only</span>
-                  </label>
-                  <label className="flex items-center gap-2.5 py-1 px-2 rounded-btn cursor-pointer hover:bg-surface-subtle text-text-main">
-                    <input
-                      type="checkbox"
-                      checked={onlySale}
-                      onChange={(e) => setOnlySale(e.target.checked)}
-                      className="accent-primary w-3.5 h-3.5 rounded"
-                    />
-                    <span>Special Archival Offers</span>
-                  </label>
-                </div>
+
+                <label className="flex items-center gap-2.5 text-xs text-text-muted hover:text-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyNew}
+                    onChange={(e) => {
+                      setOnlyNew(e.target.checked);
+                      setPage(1);
+                    }}
+                    className="accent-accent"
+                  />
+                  <span>New Arrivals</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 text-xs text-text-muted hover:text-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlySale}
+                    onChange={(e) => {
+                      setOnlySale(e.target.checked);
+                      setPage(1);
+                    }}
+                    className="accent-accent"
+                  />
+                  <span>Exclusive Offers</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 text-xs text-text-muted hover:text-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inStockOnly}
+                    onChange={(e) => {
+                      setInStockOnly(e.target.checked);
+                      setPage(1);
+                    }}
+                    className="accent-accent"
+                  />
+                  <span>In Stock Only</span>
+                </label>
               </div>
             </aside>
 
-            {/* Product Grid Area */}
+            {/* Main Product Grid */}
             <div className="lg:col-span-9">
-              {filteredProducts.length === 0 ? (
-                <div className="py-20 px-6 text-center bg-surface border border-dashed border-border rounded-card">
-                  <div className="w-12 h-12 rounded-full bg-surface-subtle border border-border flex items-center justify-center mx-auto mb-4 text-text-muted">
-                    <Search className="w-5 h-5" />
-                  </div>
-                  <h3 className="text-lg font-heading text-primary mb-2">
-                    No Architectural Artifacts Found
-                  </h3>
-                  <p className="text-xs sm:text-sm text-text-muted font-light max-w-md mx-auto mb-6 leading-relaxed">
-                    We could not find any furnishings matching your active filter criteria. Try adjusting your search keywords, price range, or category.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={resetFilters}>
-                    Clear All Filters
-                  </Button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-                  {filteredProducts.map((product) => (
-                    <ProductCard
-                      key={product.id}
-                      product={product}
-                      onAddToCart={(p) => handleAddToCart(p, 1)}
-                      onQuickView={handleQuickView}
+              {loading ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 animate-pulse">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="aspect-[4/5] rounded-card bg-surface border border-border"
                     />
                   ))}
                 </div>
+              ) : apiError ? (
+                <div className="py-16 text-center bg-surface border border-border rounded-card p-8">
+                  <AlertCircle className="w-8 h-8 text-error mx-auto mb-3" />
+                  <h2 className="text-xl font-heading text-primary mb-2">
+                    Unable to Load Catalog
+                  </h2>
+                  <p className="text-sm text-text-muted mb-6">{apiError}</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setLoading(true);
+                      void fetchCatalog();
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : products.length === 0 ? (
+                <div className="py-20 text-center bg-surface border border-border rounded-card p-8">
+                  <Search className="w-8 h-8 text-text-muted mx-auto mb-3 stroke-[1.5]" />
+                  <h2 className="text-xl font-heading text-primary mb-2">
+                    No Artifacts Matched
+                  </h2>
+                  <p className="text-sm text-text-muted max-w-md mx-auto mb-6">
+                    We couldn&apos;t find any handcrafted pieces matching your
+                    current filters or search term.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    Reset All Filters
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+                    {products.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onAddToCart={(p) => handleAddToCart(p, 1)}
+                        onQuickView={handleQuickView}
+                      />
+                    ))}
+                  </div>
+
+                  {pagination.totalPages > 1 && (
+                    <div className="mt-10 pt-6 border-t border-border flex items-center justify-between">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pagination.page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        leftIcon={<ChevronLeft className="w-4 h-4" />}
+                      >
+                        Previous
+                      </Button>
+                      <span className="text-xs text-text-muted uppercase tracking-widest tabular-nums">
+                        Page {pagination.page} of {pagination.totalPages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pagination.page >= pagination.totalPages}
+                        onClick={() =>
+                          setPage((p) =>
+                            Math.min(pagination.totalPages, p + 1)
+                          )
+                        }
+                        rightIcon={<ChevronRight className="w-4 h-4" />}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
         </Container>
       </main>
 
-      {/* Footer */}
-      <Footer />
-
-      {/* Quick View Modal */}
-      <QuickViewModal
-        product={quickViewProduct}
-        isOpen={isQuickViewOpen}
-        onClose={() => {
-          setIsQuickViewOpen(false);
-          setQuickViewProduct(null);
-        }}
-        onAddToCart={handleAddToCart}
-      />
-
-      {/* Responsive Mobile Filter Drawer */}
+      {/* Mobile Filter Drawer */}
       {isMobileFilterOpen && (
         <div
+          className="fixed inset-0 z-50 lg:hidden flex"
           role="dialog"
           aria-modal="true"
-          aria-label="Filter Catalog"
-          className="fixed inset-0 z-50 flex lg:hidden bg-primary/50 backdrop-blur-sm animate-fadeIn"
-          onClick={() => setIsMobileFilterOpen(false)}
+          aria-label="Product Filters"
         >
           <div
-            className="w-full max-w-sm h-full bg-surface border-r border-border shadow-elevated flex flex-col justify-between overflow-y-auto animate-slideInLeft"
-            onClick={(e) => e.stopPropagation()}
-          >
+            className="fixed inset-0 bg-primary/40 backdrop-blur-xs"
+            onClick={() => setIsMobileFilterOpen(false)}
+          />
+
+          <div className="relative z-10 w-80 max-w-full bg-surface border-r border-border h-full overflow-y-auto p-6 space-y-6 animate-fadeIn">
+            <div className="flex items-center justify-between pb-4 border-b border-border">
+              <h2 className="font-heading text-lg text-primary">
+                Filter Collection
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsMobileFilterOpen(false)}
+                aria-label="Close filters"
+                className="p-1.5 text-text-muted hover:text-primary"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
             <div>
-              <div className="p-5 border-b border-border flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-accent" />
-                  <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-                    Refine Catalog
-                  </span>
-                </div>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-3">
+                Living Space
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsMobileFilterOpen(false)}
-                  className="p-1.5 text-text-muted hover:text-primary rounded cursor-pointer"
+                  onClick={() => {
+                    setSelectedCategory("all");
+                    setSelectedSubCategory("");
+                    setPage(1);
+                  }}
+                  className={`py-2 px-3 text-xs rounded-btn border text-left flex items-center justify-between ${
+                    selectedCategory === "all"
+                      ? "bg-primary text-primary-foreground border-primary font-medium"
+                      : "border-border text-text-muted"
+                  }`}
                 >
-                  <X className="w-5 h-5 stroke-[1.5]" />
+                  <span>All</span>
+                  {selectedCategory === "all" && <Check className="w-3 h-3" />}
                 </button>
-              </div>
-
-              {/* Mobile Filter Options */}
-              <div className="p-6 space-y-6">
-                {/* Categories */}
-                <div className="space-y-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                    Category
-                  </h4>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setSelectedCategory(cat)}
-                        className={`px-3 py-2 text-xs rounded-btn text-left transition-colors cursor-pointer ${
-                          selectedCategory === cat
-                            ? "bg-primary text-primary-foreground font-semibold"
-                            : "bg-surface-subtle text-text-muted hover:text-primary"
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Price */}
-                <div className="space-y-3 pt-4 border-t border-border">
-                  <h4 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                    Price Range
-                  </h4>
-                  <div className="space-y-1.5 text-xs">
-                    {priceRangeOptions.map((range) => (
-                      <label
-                        key={range.id}
-                        className="flex items-center gap-2 py-1 cursor-pointer text-text-main"
-                      >
-                        <input
-                          type="radio"
-                          name="mobile-price"
-                          checked={selectedPriceRange === range.id}
-                          onChange={() => setSelectedPriceRange(range.id)}
-                          className="accent-primary"
-                        />
-                        <span>{range.mobileLabel}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Material */}
-                <div className="space-y-3 pt-4 border-t border-border">
-                  <h4 className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-                    Materials
-                  </h4>
-                  <div className="space-y-1.5 text-xs">
-                    {materials.map((mat) => (
-                      <label
-                        key={mat}
-                        className="flex items-center gap-2 py-1 cursor-pointer text-text-main"
-                      >
-                        <input
-                          type="radio"
-                          name="mobile-material"
-                          checked={
-                            mat === "All"
-                              ? selectedMaterial === "all"
-                              : selectedMaterial.toLowerCase() === mat.toLowerCase()
-                          }
-                          onChange={() =>
-                            setSelectedMaterial(mat === "All" ? "all" : mat)
-                          }
-                          className="accent-primary"
-                        />
-                        <span>{mat}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Toggles */}
-                <div className="space-y-3 pt-4 border-t border-border text-xs">
-                  <label className="flex items-center gap-2 py-1 cursor-pointer text-text-main">
-                    <input
-                      type="checkbox"
-                      checked={onlyNew}
-                      onChange={(e) => setOnlyNew(e.target.checked)}
-                      className="accent-primary rounded"
-                    />
-                    <span>New Arrivals Only</span>
-                  </label>
-                  <label className="flex items-center gap-2 py-1 cursor-pointer text-text-main">
-                    <input
-                      type="checkbox"
-                      checked={onlySale}
-                      onChange={(e) => setOnlySale(e.target.checked)}
-                      className="accent-primary rounded"
-                    />
-                    <span>Special Offers Only</span>
-                  </label>
-                </div>
+                {facets.categories.map((cat) => (
+                  <button
+                    key={cat.slug}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory(cat.slug);
+                      setSelectedSubCategory("");
+                      setPage(1);
+                    }}
+                    className={`py-2 px-3 text-xs rounded-btn border text-left flex items-center justify-between ${
+                      selectedCategory === cat.slug
+                        ? "bg-primary text-primary-foreground border-primary font-medium"
+                        : "border-border text-text-muted"
+                    }`}
+                  >
+                    <span className="truncate">{cat.name}</span>
+                    {selectedCategory === cat.slug && (
+                      <Check className="w-3 h-3 shrink-0" />
+                    )}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Bottom Drawer Actions */}
-            <div className="p-4 border-t border-border bg-surface flex gap-3">
+            <div className="pt-4 border-t border-border">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-3">
+                Price Range (Approved)
+              </h3>
+              <div className="space-y-2">
+                {priceRangeOptions.map((range) => (
+                  <label
+                    key={range.id}
+                    className="flex items-center gap-2 text-xs text-text-muted cursor-pointer"
+                  >
+                    <input
+                      type="radio"
+                      name="mobilePrice"
+                      checked={selectedPriceRange === range.id}
+                      onChange={() => {
+                        setSelectedPriceRange(range.id);
+                        setPage(1);
+                      }}
+                      className="accent-accent"
+                    />
+                    <span>{range.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {facets.materials.length > 0 && (
+              <div className="pt-4 border-t border-border">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary mb-3">
+                  Materiality
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMaterial("all");
+                      setPage(1);
+                    }}
+                    className={`px-2.5 py-1 text-[11px] rounded-btn border ${
+                      selectedMaterial === "all"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "border-border text-text-muted"
+                    }`}
+                  >
+                    All
+                  </button>
+                  {facets.materials.map((mat) => (
+                    <button
+                      key={mat}
+                      type="button"
+                      onClick={() => {
+                        setSelectedMaterial(mat);
+                        setPage(1);
+                      }}
+                      className={`px-2.5 py-1 text-[11px] rounded-btn border ${
+                        selectedMaterial === mat
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "border-border text-text-muted"
+                      }`}
+                    >
+                      {mat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="pt-4 border-t border-border space-y-2.5">
+              <label className="flex items-center gap-2 text-xs text-text-muted">
+                <input
+                  type="checkbox"
+                  checked={onlyNew}
+                  onChange={(e) => {
+                    setOnlyNew(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="accent-accent"
+                />
+                <span>New Arrivals</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-text-muted">
+                <input
+                  type="checkbox"
+                  checked={onlySale}
+                  onChange={(e) => {
+                    setOnlySale(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="accent-accent"
+                />
+                <span>Exclusive Offers</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-text-muted">
+                <input
+                  type="checkbox"
+                  checked={inStockOnly}
+                  onChange={(e) => {
+                    setInStockOnly(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="accent-accent"
+                />
+                <span>In Stock Only</span>
+              </label>
+            </div>
+
+            <div className="pt-6 border-t border-border flex gap-2">
               <Button
                 variant="outline"
-                size="md"
+                size="sm"
                 onClick={resetFilters}
                 className="flex-1"
               >
@@ -748,17 +935,39 @@ export default function ProductsPage({
               </Button>
               <Button
                 variant="primary"
-                size="md"
+                size="sm"
                 onClick={() => setIsMobileFilterOpen(false)}
                 className="flex-1"
-                leftIcon={<Check className="w-3.5 h-3.5" />}
               >
-                Apply ({filteredProducts.length})
+                View ({pagination.total})
               </Button>
             </div>
           </div>
         </div>
       )}
+
+      <QuickViewModal
+        product={quickViewProduct}
+        isOpen={isQuickViewOpen}
+        onClose={() => setIsQuickViewOpen(false)}
+        onAddToCart={(p, qty, color) => handleAddToCart(p, qty, color)}
+      />
+
+      <Footer />
     </div>
+  );
+}
+
+export default function ProductsPage(props: ShopPageProps) {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-background flex items-center justify-center">
+          <span className="inline-block w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+        </div>
+      }
+    >
+      <ProductsPageContent {...props} />
+    </Suspense>
   );
 }

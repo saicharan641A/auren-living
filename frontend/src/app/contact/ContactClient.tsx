@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -12,6 +12,8 @@ import {
   Breadcrumb,
   Button,
 } from "@/components";
+import { ApiClientError, submitPublicInquiry } from "@/lib/api";
+import { useAuthStore } from "@/store";
 import { useTheme } from "@/theme";
 import { cn } from "@/lib/utils";
 import {
@@ -67,6 +69,7 @@ const inputBaseClass =
 
 export const ContactClient: React.FC = () => {
   const { brand } = useTheme();
+  const user = useAuthStore((state) => state.user);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedInquiry, setSubmittedInquiry] =
@@ -77,6 +80,7 @@ export const ContactClient: React.FC = () => {
     register,
     handleSubmit,
     setValue,
+    getValues,
     reset,
     control,
     formState: { errors, submitCount },
@@ -91,6 +95,20 @@ export const ContactClient: React.FC = () => {
     },
   });
 
+  useEffect(() => {
+    if (!user) return;
+    if (!getValues("name") && (user.firstName || user.lastName)) {
+      setValue(
+        "name",
+        [user.firstName, user.lastName].filter(Boolean).join(" "),
+        { shouldDirty: false }
+      );
+    }
+    if (!getValues("email") && user.email) {
+      setValue("email", user.email, { shouldDirty: false });
+    }
+  }, [user, getValues, setValue]);
+
   const currentSubject = useWatch({ control, name: "subject" });
   const currentMessage = useWatch({ control, name: "message" });
 
@@ -98,25 +116,33 @@ export const ContactClient: React.FC = () => {
     submitCount > 0 && Object.keys(errors).length > 0;
 
   const onSubmit = async (data: ContactFormValues) => {
+    if (isSubmitting) return;
     setFormBannerError(null);
     setIsSubmitting(true);
 
-    // Mock local submission delay — no backend API call
-    await new Promise((resolve) => setTimeout(resolve, 750));
+    try {
+      const receipt = await submitPublicInquiry({
+        name: data.name,
+        email: data.email,
+        subject: data.subject,
+        message: data.message,
+      });
 
-    const checksum =
-      (data.name.length * 131 +
-        data.email.length * 73 +
-        data.subject.length * 29 +
-        data.message.length * 17) %
-      9000;
-    const reference = `INQ-2026-${1000 + checksum}`;
-
-    setSubmittedInquiry({
-      reference,
-      data,
-    });
-    setIsSubmitting(false);
+      setSubmittedInquiry({
+        reference: receipt.reference,
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setFormBannerError(err.message);
+      } else {
+        setFormBannerError(
+          "We could not submit your inquiry right now. Please try again in a moment."
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const onInvalid = () => {

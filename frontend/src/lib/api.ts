@@ -179,6 +179,37 @@ export async function apiRequest<T>(
 // Checkout, Order & Payment Contracts (Matches Backend Phase 6 & 7A)
 // ---------------------------------------------------------------------------
 
+export interface PublicShippingTierConfig {
+  isEnabled: boolean;
+  label: string;
+  feePaise: number | null;
+  freeThresholdPaise: number | null;
+}
+
+export interface PublicStoreConfigDTO {
+  currency: "INR";
+  isPricingApproved: boolean;
+  tax: {
+    isApproved: boolean;
+    gstRateBps: number | null;
+    hsnDefault: string | null;
+    isTaxInclusive: boolean;
+  };
+  shipping: {
+    isApproved: boolean;
+    tiers: Record<DeliveryTier, PublicShippingTierConfig>;
+  };
+  reservation: {
+    isApproved: boolean;
+    durationMinutes: number | null;
+  };
+  cod: {
+    isApproved: boolean;
+    isEnabled: boolean;
+    maxOrderTotalPaise: number | null;
+  };
+}
+
 export interface CheckoutQuoteItemInput {
   productId: string;
   variantId: string;
@@ -257,6 +288,7 @@ export interface CreateOrderRequest {
     notes?: string;
   };
   paymentMethod: PaymentMethod;
+  poReference?: string;
   items: CheckoutQuoteItemInput[];
 }
 
@@ -267,6 +299,9 @@ export interface OrderDTO {
     | "awaiting_payment"
     | "placed"
     | "confirmed"
+    | "processing"
+    | "shipped"
+    | "delivered"
     | "cancelled"
     | "expired"
     | "manual_review";
@@ -294,6 +329,15 @@ export interface OrderDTO {
     window?: string;
     notes?: string;
   };
+  shipment?: {
+    carrier: string;
+    trackingNumber: string;
+    trackingUrl?: string;
+    dispatchedAt?: string;
+    estimatedDelivery?: string;
+    notes?: string;
+  };
+  poReference?: string;
   items: {
     productId: string;
     productName: string;
@@ -338,6 +382,15 @@ export interface PaymentStatusResponse {
   paidAt: string | null;
 }
 
+export function fetchPublicStoreConfig(
+  signal?: AbortSignal
+): Promise<PublicStoreConfigDTO> {
+  return apiRequest<PublicStoreConfigDTO>("/store-config", {
+    method: "GET",
+    signal,
+  });
+}
+
 export function fetchCheckoutQuote(
   payload: CheckoutQuoteRequest,
   signal?: AbortSignal
@@ -360,12 +413,22 @@ export function createOrder(
   });
 }
 
+export function fetchCustomerOrders(
+  signal?: AbortSignal
+): Promise<{ orders: OrderDTO[] }> {
+  return apiRequest<{ orders: OrderDTO[] }>("/orders", {
+    method: "GET",
+    signal,
+  });
+}
+
 export function getOrderByReference(
-  orderReference: string
+  orderReference: string,
+  signal?: AbortSignal
 ): Promise<{ order: OrderDTO }> {
   return apiRequest<{ order: OrderDTO }>(
     `/orders/${encodeURIComponent(orderReference)}`,
-    { method: "GET" }
+    { method: "GET", signal }
   );
 }
 
@@ -387,4 +450,51 @@ export function getPaymentStatus(
     `/payments/${encodeURIComponent(paymentReference)}/status`,
     { method: "GET" }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Public Inquiries & Newsletter Contracts (Phase 10D)
+// ---------------------------------------------------------------------------
+
+export interface CreateInquiryRequest {
+  name: string;
+  email: string;
+  phone?: string;
+  subject: string;
+  category?: string;
+  message: string;
+}
+
+export interface InquiryReceiptDTO {
+  reference: string;
+  status: "new" | "in_progress" | "resolved" | "closed";
+  submittedAt: string;
+}
+
+export interface SubscribeNewsletterRequest {
+  email: string;
+  source?: string;
+}
+
+export interface NewsletterSubscriptionDTO {
+  status: "subscribed" | "unsubscribed";
+  subscribedAt: string;
+}
+
+export function submitPublicInquiry(
+  payload: CreateInquiryRequest
+): Promise<InquiryReceiptDTO> {
+  return apiRequest<InquiryReceiptDTO>("/inquiries", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function subscribeNewsletter(
+  payload: SubscribeNewsletterRequest
+): Promise<NewsletterSubscriptionDTO> {
+  return apiRequest<NewsletterSubscriptionDTO>("/newsletter/subscribe", {
+    method: "POST",
+    body: payload,
+  });
 }

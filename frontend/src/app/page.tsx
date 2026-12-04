@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -14,8 +14,15 @@ import {
   ProductCard,
   QuickViewModal,
 } from "@/components";
-import { MOCK_CATEGORIES, MOCK_PRODUCTS } from "@/lib/mock-data";
-import { Product } from "@/types/product.types";
+import {
+  getPublicCategories,
+  getPublicProducts,
+  getPurchasableVariant,
+  isProductPurchasable,
+  mapProductSummaryToProduct,
+} from "@/lib/catalog-api";
+import { ApiClientError } from "@/lib/api";
+import { Category, Product } from "@/types/product.types";
 import {
   ArrowRight,
   Sparkles,
@@ -36,7 +43,19 @@ export default function Home() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selectedProductForQuickView, setSelectedProductForQuickView] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
-  const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>("All");
+  const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>("all");
+
+  // Catalog Data State
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
+  const [categoriesError, setCategoriesError] = useState<string | null>(null);
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [productsError, setProductsError] = useState<string | null>(null);
+
+  const productsAbortRef = useRef<AbortController | null>(null);
+  const productsSeqRef = useRef(0);
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -45,9 +64,108 @@ export default function Home() {
     }, 3200);
   };
 
-  const handleAddToCart = (product: Product, quantity = 1, selectedColor?: string) => {
-    addItem(product, quantity, selectedColor);
-    const colorNotice = selectedColor ? ` (${selectedColor})` : "";
+  const loadCategories = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await getPublicCategories(undefined, signal);
+      if (signal?.aborted) return;
+      setCategories(res.categories);
+      setCategoriesError(null);
+    } catch (err) {
+      if (signal?.aborted) return;
+      setCategoriesError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load spaces right now."
+      );
+    } finally {
+      if (!signal?.aborted) {
+        setCategoriesLoading(false);
+      }
+    }
+  }, []);
+
+  const loadProducts = useCallback(async (categorySlug: string) => {
+    productsAbortRef.current?.abort();
+    const controller = new AbortController();
+    productsAbortRef.current = controller;
+    const seq = ++productsSeqRef.current;
+
+    try {
+      const res = await getPublicProducts(
+        {
+          ...(categorySlug !== "all" ? { category: categorySlug } : {}),
+          limit: 8,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted || seq !== productsSeqRef.current) return;
+      setProducts(res.products.map(mapProductSummaryToProduct));
+      setProductsError(null);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== productsSeqRef.current) return;
+      setProductsError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load featured artifacts."
+      );
+    } finally {
+      if (!controller.signal.aborted && seq === productsSeqRef.current) {
+        setProductsLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const catController = new AbortController();
+    async function init() {
+      await Promise.all([
+        loadCategories(catController.signal),
+        loadProducts("all"),
+      ]);
+    }
+    void init();
+    return () => {
+      catController.abort();
+      productsAbortRef.current?.abort();
+    };
+  }, [loadCategories, loadProducts]);
+
+  const handleCategoryTabClick = (slug: string) => {
+    setActiveCategoryFilter(slug);
+    setProductsLoading(true);
+    setProductsError(null);
+    void loadProducts(slug);
+  };
+
+  const handleAddToCart = async (
+    product: Product,
+    quantity = 1,
+    selectedColor?: string,
+    variantId?: string
+  ) => {
+    if (!isProductPurchasable(product)) {
+      showToast(`"${product.name}" is currently unavailable for purchase.`);
+      return;
+    }
+    const preferred = variantId
+      ? product.variants?.find((v) => v.variantId === variantId)
+      : product.variants?.find((v) => v.name === selectedColor);
+    const purchasableVariant = getPurchasableVariant(product, preferred?.variantId);
+    if (product.variants && product.variants.length > 0 && !purchasableVariant) {
+      showToast(`Selected finish for "${product.name}" is currently unavailable.`);
+      return;
+    }
+    const res = await addItem(
+      product,
+      quantity,
+      purchasableVariant?.name || selectedColor,
+      purchasableVariant?.variantId
+    );
+    if (!res.ok) {
+      showToast(res.error || "Unable to add this piece to your Sanctuary Bag.");
+      return;
+    }
+    const colorNotice = purchasableVariant?.name || selectedColor ? ` (${purchasableVariant?.name || selectedColor})` : "";
     showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
   };
 
@@ -55,16 +173,6 @@ export default function Home() {
     setSelectedProductForQuickView(product);
     setIsQuickViewOpen(true);
   };
-
-  // Filter products by selected category
-  const filteredProducts =
-    activeCategoryFilter === "All"
-      ? MOCK_PRODUCTS
-      : MOCK_PRODUCTS.filter(
-          (p) => p.category.toLowerCase() === activeCategoryFilter.toLowerCase()
-        );
-
-  const categories = ["All", "Living", "Dining", "Lighting", "Objects"];
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
@@ -254,15 +362,44 @@ export default function Home() {
               }
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {MOCK_CATEGORIES.map((category) => (
-                <CategoryCard
-                  key={category.id}
-                  category={category}
-                  aspectRatio="portrait"
-                />
-              ))}
-            </div>
+            {categoriesLoading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 animate-pulse">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="aspect-[3/4] rounded-card bg-surface-subtle border border-border"
+                  />
+                ))}
+              </div>
+            ) : categoriesError ? (
+              <div className="p-8 text-center border border-border rounded-card bg-background">
+                <p className="text-sm text-text-muted mb-4">{categoriesError}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setCategoriesLoading(true);
+                    void loadCategories();
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : categories.length === 0 ? (
+              <div className="p-8 text-center border border-border rounded-card bg-background text-sm text-text-muted">
+                No spaces are currently published.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {categories.map((category) => (
+                  <CategoryCard
+                    key={category.id}
+                    category={category}
+                    aspectRatio="portrait"
+                  />
+                ))}
+              </div>
+            )}
           </Container>
         </section>
 
@@ -290,34 +427,74 @@ export default function Home() {
 
               {/* Interactive Category Filter Pills */}
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCategoryTabClick("all")}
+                  className={`px-4 py-2 text-xs uppercase tracking-widest font-medium rounded-badge transition-all ${
+                    activeCategoryFilter === "all"
+                      ? "bg-primary text-primary-foreground shadow-subtle"
+                      : "bg-surface border border-border text-text-muted hover:text-primary hover:border-text-muted"
+                  }`}
+                >
+                  All
+                </button>
                 {categories.map((cat) => (
                   <button
-                    key={cat}
+                    key={cat.id}
                     type="button"
-                    onClick={() => setActiveCategoryFilter(cat)}
+                    onClick={() => handleCategoryTabClick(cat.slug)}
                     className={`px-4 py-2 text-xs uppercase tracking-widest font-medium rounded-badge transition-all ${
-                      activeCategoryFilter === cat
+                      activeCategoryFilter === cat.slug
                         ? "bg-primary text-primary-foreground shadow-subtle"
                         : "bg-surface border border-border text-text-muted hover:text-primary hover:border-text-muted"
                     }`}
                   >
-                    {cat}
+                    {cat.name}
                   </button>
                 ))}
               </div>
             </div>
 
             {/* Product Cards Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-8">
-              {filteredProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onAddToCart={(p) => handleAddToCart(p, 1)}
-                  onQuickView={handleQuickView}
-                />
-              ))}
-            </div>
+            {productsLoading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-8 animate-pulse">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="aspect-[4/5] rounded-card bg-surface border border-border"
+                  />
+                ))}
+              </div>
+            ) : productsError ? (
+              <div className="p-8 text-center border border-border rounded-card bg-surface">
+                <p className="text-sm text-text-muted mb-4">{productsError}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setProductsLoading(true);
+                    void loadProducts(activeCategoryFilter);
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : products.length === 0 ? (
+              <div className="p-10 text-center border border-border rounded-card bg-surface text-sm text-text-muted">
+                No artifacts found in this category yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-8">
+                {products.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    onAddToCart={(p) => handleAddToCart(p, 1)}
+                    onQuickView={handleQuickView}
+                  />
+                ))}
+              </div>
+            )}
           </Container>
         </section>
 

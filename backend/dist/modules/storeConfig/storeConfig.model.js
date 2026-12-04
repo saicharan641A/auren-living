@@ -77,6 +77,6 @@ const StoreConfigSchema = new Schema({
             validate: nullablePaiseValidator,
         },
     },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 export const StoreConfigModel = mongoose.models.StoreConfig ||
     mongoose.model("StoreConfig", StoreConfigSchema);

@@ -126,7 +126,7 @@ const StoreConfigSchema = new Schema<StoreConfigDocument>(
       },
     },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 export const StoreConfigModel: Model<StoreConfigDocument> =

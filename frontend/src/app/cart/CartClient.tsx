@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -22,7 +22,17 @@ import {
   calculateShippingEstimate,
   calculateTaxEstimate,
 } from "@/store/cart.store";
-import { MOCK_PRODUCTS } from "@/lib/mock-data";
+import {
+  fetchPublicStoreConfig,
+  paiseToRupees,
+  type PublicStoreConfigDTO,
+} from "@/lib/api";
+import {
+  getPublicProducts,
+  getPurchasableVariant,
+  isProductPurchasable,
+  mapProductSummaryToProduct,
+} from "@/lib/catalog-api";
 import { Product } from "@/types/product.types";
 import { formatCurrency } from "@/lib/utils";
 import { useTheme } from "@/theme";
@@ -88,23 +98,85 @@ export const CartClient: React.FC = () => {
   const hasHydrated = useHasHydrated();
 
   const items = useCartStore((state) => state.items);
+  const hasUnapprovedPrices = useCartStore((state) => state.hasUnapprovedPrices);
+  const hasLoaded = useCartStore((state) => state.hasLoaded);
+  const isMutating = useCartStore((state) => state.isMutating);
+  const cartError = useCartStore((state) => state.error);
+  const clearError = useCartStore((state) => state.clearError);
   const addItem = useCartStore((state) => state.addItem);
   const removeItem = useCartStore((state) => state.removeItem);
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const clearCart = useCartStore((state) => state.clearCart);
 
+  const [recommendedProducts, setRecommendedProducts] = useState<Product[]>([]);
+  const [storeConfig, setStoreConfig] = useState<PublicStoreConfigDTO | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    getPublicProducts({ limit: 4, sort: "newest" }, controller.signal)
+      .then((res) =>
+        setRecommendedProducts(res.products.map(mapProductSummaryToProduct))
+      )
+      .catch(() => {
+        // Non-fatal: empty-cart recommendations can remain empty if catalog is unreachable
+      });
+    fetchPublicStoreConfig(controller.signal)
+      .then((cfg) => setStoreConfig(cfg))
+      .catch(() => {
+        // Non-fatal: fall back to theme pending labels
+      });
+    return () => controller.abort();
+  }, []);
+
+  const effectiveCommerce = React.useMemo(() => {
+    if (!storeConfig) return commerce;
+    const wg = storeConfig.shipping.tiers["white-glove"];
+    return {
+      ...commerce,
+      shipping:
+        storeConfig.shipping.isApproved && wg?.isEnabled && wg.feePaise !== null
+          ? {
+              ...commerce.shipping,
+              isConfigured: true,
+              standardFee: paiseToRupees(wg.feePaise),
+              freeShippingThreshold:
+                wg.freeThresholdPaise !== null
+                  ? paiseToRupees(wg.freeThresholdPaise)
+                  : null,
+              label: wg.label || commerce.shipping.label,
+            }
+          : commerce.shipping,
+      tax:
+        storeConfig.tax.isApproved && storeConfig.tax.gstRateBps !== null
+          ? {
+              ...commerce.tax,
+              isConfigured: true,
+              rate: storeConfig.tax.gstRateBps / 10000,
+              label: `Illustrative Demo GST (${(storeConfig.tax.gstRateBps / 100).toFixed(0)}%)`,
+            }
+          : commerce.tax,
+    };
+  }, [commerce, storeConfig]);
+
   const formatPrice = (amount: number) =>
-    formatCurrency(amount, commerce.currency.code, commerce.currency.locale);
+    formatCurrency(amount, effectiveCommerce.currency.code, effectiveCommerce.currency.locale);
 
   const itemCount = getCartItemCount(items);
   const subtotal = getCartSubtotal(items);
   const savings = getCartSavings(items);
-  const shipping = calculateShippingEstimate(subtotal, commerce);
-  const tax = calculateTaxEstimate(subtotal, commerce);
+  const shipping = calculateShippingEstimate(subtotal, effectiveCommerce);
+  const tax = calculateTaxEstimate(subtotal, effectiveCommerce);
+
+  const hasUnavailableItems = items.some(
+    (item) =>
+      item.isAvailable === false ||
+      item.inStock === false ||
+      item.isPriceApproved === false
+  );
+  const isCheckoutBlocked = hasUnapprovedPrices || hasUnavailableItems;
 
   const hasPendingCharges = !shipping.isConfigured || !tax.isConfigured;
   const orderTotal =
@@ -117,32 +189,73 @@ export const CartClient: React.FC = () => {
       ? Math.min(100, Math.round((subtotal / shipping.threshold) * 100))
       : 0;
 
-  const recommendedProducts = MOCK_PRODUCTS.slice(0, 4);
-
   const showToast = (message: string) => {
     setToastMessage(message);
     setTimeout(() => {
-      setToastMessage(null);
+      setToastMessage((prev) => (prev === message ? null : prev));
     }, 3200);
   };
 
-  const handleRemoveItem = (cartItemId: string, productName: string) => {
-    removeItem(cartItemId);
+  const handleRemoveItem = async (cartItemId: string, productName: string) => {
+    const res = await removeItem(cartItemId);
+    if (!res.ok) {
+      showToast(res.error || "Unable to remove item from your Sanctuary Bag.");
+      return;
+    }
     showToast(`Removed "${productName}" from your Sanctuary Bag`);
   };
 
-  const handleClearBag = () => {
-    clearCart();
+  const handleUpdateQuantity = async (cartItemId: string, nextQty: number) => {
+    const res = await updateQuantity(cartItemId, nextQty);
+    if (!res.ok) {
+      showToast(res.error || "Unable to update item quantity.");
+    }
+  };
+
+  const handleClearBag = async () => {
+    const res = await clearCart();
+    if (!res.ok) {
+      showToast(res.error || "Unable to clear your Sanctuary Bag.");
+      return;
+    }
     showToast("Cleared all pieces from your Sanctuary Bag");
   };
 
-  const handleAddRecommended = (
+  const handleAddRecommended = async (
     product: Product,
     quantity = 1,
-    selectedColor?: string
+    selectedColor?: string,
+    variantId?: string
   ) => {
-    addItem(product, quantity, selectedColor);
-    const colorNotice = selectedColor ? ` (${selectedColor})` : "";
+    if (!isProductPurchasable(product)) {
+      showToast(`"${product.name}" is currently unavailable for purchase.`);
+      return;
+    }
+    const preferred = variantId
+      ? product.variants?.find((v) => v.variantId === variantId)
+      : product.variants?.find((v) => v.name === selectedColor);
+    const purchasableVariant = getPurchasableVariant(
+      product,
+      preferred?.variantId
+    );
+    if (product.variants && product.variants.length > 0 && !purchasableVariant) {
+      showToast(`Selected finish for "${product.name}" is currently unavailable.`);
+      return;
+    }
+    const res = await addItem(
+      product,
+      quantity,
+      purchasableVariant?.name || selectedColor,
+      purchasableVariant?.variantId
+    );
+    if (!res.ok) {
+      showToast(res.error || "Unable to add this piece to your Sanctuary Bag.");
+      return;
+    }
+    const colorNotice =
+      purchasableVariant?.name || selectedColor
+        ? ` (${purchasableVariant?.name || selectedColor})`
+        : "";
     showToast(
       `Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`
     );
@@ -175,7 +288,7 @@ export const CartClient: React.FC = () => {
             />
           </div>
 
-          {!hasHydrated ? (
+          {!hasHydrated || !hasLoaded ? (
             <CartPageSkeleton />
           ) : items.length === 0 ? (
             /* ============================================================= */
@@ -301,6 +414,22 @@ export const CartClient: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {cartError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-card bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-center justify-between gap-3"
+                >
+                  <span>{cartError}</span>
+                  <button
+                    type="button"
+                    onClick={clearError}
+                    className="underline underline-offset-2 shrink-0"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
 
               {/* Main 12-Col Grid: Cart Items (8) + Summary (4) */}
               <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
@@ -482,12 +611,12 @@ export const CartClient: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        updateQuantity(
+                                        void handleUpdateQuantity(
                                           item.cartItemId,
                                           item.quantity - 1
                                         )
                                       }
-                                      disabled={item.quantity <= 1}
+                                      disabled={item.quantity <= 1 || isMutating}
                                       aria-label={`Decrease quantity of ${item.name}`}
                                       className="p-2 text-text-muted hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
                                     >
@@ -502,12 +631,12 @@ export const CartClient: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        updateQuantity(
+                                        void handleUpdateQuantity(
                                           item.cartItemId,
                                           item.quantity + 1
                                         )
                                       }
-                                      disabled={item.quantity >= 99}
+                                      disabled={item.quantity >= 99 || isMutating}
                                       aria-label={`Increase quantity of ${item.name}`}
                                       className="p-2 text-text-muted hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
                                     >
@@ -518,11 +647,12 @@ export const CartClient: React.FC = () => {
 
                                 <button
                                   type="button"
+                                  disabled={isMutating}
                                   onClick={() =>
-                                    handleRemoveItem(item.cartItemId, item.name)
+                                    void handleRemoveItem(item.cartItemId, item.name)
                                   }
                                   aria-label={`Remove ${item.name} from bag`}
-                                  className="inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-error px-2.5 py-1.5 rounded-btn hover:bg-surface-subtle transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-error disabled:opacity-40 px-2.5 py-1.5 rounded-btn hover:bg-surface-subtle transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5 stroke-[1.5]" />
                                   <span>Remove</span>
@@ -622,15 +752,31 @@ export const CartClient: React.FC = () => {
 
                       <div className="pt-4 border-t border-border flex items-baseline justify-between">
                         <dt className="text-sm font-semibold uppercase tracking-widest text-primary">
-                          {hasPendingCharges ? "Provisional Total" : "Order Total"}
+                          {hasUnapprovedPrices
+                            ? "Subtotal"
+                            : hasPendingCharges
+                              ? "Provisional Total"
+                              : "Order Total"}
                         </dt>
                         <dd className="text-2xl font-normal font-heading text-primary tracking-tight">
-                          {formatPrice(orderTotal)}
+                          {hasUnapprovedPrices ? (
+                            <span className="text-sm italic text-text-muted font-normal">
+                              Price on request
+                            </span>
+                          ) : (
+                            formatPrice(orderTotal)
+                          )}
                         </dd>
                       </div>
                     </dl>
 
-                    {hasPendingCharges && (
+                    {isCheckoutBlocked && (
+                      <p className="p-3 bg-error/10 border border-error/30 rounded-card text-[11px] text-error font-normal leading-relaxed">
+                        One or more pieces in your bag are awaiting price approval, out of stock, or currently unavailable. Remove those items to proceed to checkout.
+                      </p>
+                    )}
+
+                    {hasPendingCharges && !isCheckoutBlocked && (
                       <p className="p-3 bg-surface-subtle/70 border border-border rounded-card text-[11px] text-text-muted font-light leading-relaxed">
                         Tax (GST) and delivery charges are pending business approval. The displayed total is provisional and not final until configured.
                       </p>
@@ -638,17 +784,29 @@ export const CartClient: React.FC = () => {
 
                     {/* Primary & Secondary Actions */}
                     <div className="space-y-3 pt-2">
-                      <Link href="/checkout" className="block">
+                      {isCheckoutBlocked ? (
                         <Button
                           variant="primary"
                           size="lg"
+                          disabled
                           leftIcon={<Lock className="w-3.5 h-3.5" />}
-                          rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
                           className="w-full shadow-subtle"
                         >
-                          Proceed to Checkout
+                          Checkout Unavailable
                         </Button>
-                      </Link>
+                      ) : (
+                        <Link href="/checkout" className="block">
+                          <Button
+                            variant="primary"
+                            size="lg"
+                            leftIcon={<Lock className="w-3.5 h-3.5" />}
+                            rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                            className="w-full shadow-subtle"
+                          >
+                            Proceed to Checkout
+                          </Button>
+                        </Link>
+                      )}
 
                       <Link href="/products" className="block">
                         <Button

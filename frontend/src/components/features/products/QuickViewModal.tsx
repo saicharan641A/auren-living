@@ -6,11 +6,18 @@ import { X, Star, ShoppingBag, ShieldCheck, Truck, RefreshCw } from "lucide-reac
 import { Product } from "@/types/product.types";
 import { Price } from "@/components/ui/Price";
 import { Button } from "@/components/ui/Button";
+import { paiseToRupees } from "@/lib/api";
+import { isProductPurchasable, isVariantPurchasable } from "@/lib/catalog-api";
 
 interface QuickViewContentProps {
   product: Product;
   onClose: () => void;
-  onAddToCart: (product: Product, quantity: number, selectedColor?: string) => void;
+  onAddToCart: (
+    product: Product,
+    quantity: number,
+    selectedColor?: string,
+    variantId?: string
+  ) => void;
 }
 
 const QuickViewContent: React.FC<QuickViewContentProps> = ({
@@ -19,15 +26,56 @@ const QuickViewContent: React.FC<QuickViewContentProps> = ({
   onAddToCart,
 }) => {
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const variants = product.variants ?? [];
+  const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(
+    variants[0]?.variantId
+  );
   const [selectedColor, setSelectedColor] = useState<string | undefined>(
-    product.colors?.[0]?.name
+    variants[0]?.name || product.colors?.[0]?.name
   );
   const [quantity, setQuantity] = useState(1);
 
-  const currentImage = product.images[selectedImageIndex] || product.images[0];
+  const selectedVariant = variants.find((v) => v.variantId === selectedVariantId);
+  const currentImage =
+    selectedVariant?.image ||
+    product.images[selectedImageIndex] ||
+    product.images[0] ||
+    "/brands/auren-living/logos/logo-mark.svg";
+
+  const displayPriceApproved = selectedVariant
+    ? selectedVariant.isPriceApproved === true &&
+      typeof selectedVariant.pricePaise === "number" &&
+      selectedVariant.pricePaise > 0
+    : product.isPriceApproved !== false && product.price > 0;
+
+  const displayPrice = selectedVariant
+    ? displayPriceApproved
+      ? paiseToRupees(selectedVariant.pricePaise as number)
+      : 0
+    : product.price;
+
+  const displayOriginalPrice =
+    selectedVariant &&
+    displayPriceApproved &&
+    typeof selectedVariant.originalPricePaise === "number" &&
+    selectedVariant.originalPricePaise > (selectedVariant.pricePaise as number)
+      ? paiseToRupees(selectedVariant.originalPricePaise)
+      : !selectedVariant
+      ? product.originalPrice
+      : undefined;
+
+  const canAddToCart = selectedVariant
+    ? isVariantPurchasable(selectedVariant)
+    : isProductPurchasable(product);
 
   const handleAdd = () => {
-    onAddToCart(product, quantity, selectedColor);
+    if (!canAddToCart) return;
+    onAddToCart(
+      product,
+      quantity,
+      selectedVariant?.name || selectedColor,
+      selectedVariant?.variantId
+    );
     onClose();
   };
 
@@ -126,39 +174,82 @@ const QuickViewContent: React.FC<QuickViewContentProps> = ({
             {/* Price */}
             <div className="pt-2 border-t border-border/60">
               <Price
-                price={product.price}
-                originalPrice={product.originalPrice}
+                price={displayPrice}
+                originalPrice={displayOriginalPrice}
+                isPriceApproved={displayPriceApproved}
                 size="lg"
               />
+              {selectedVariant && (
+                <p className="mt-1 text-[11px] text-text-muted">
+                  SKU: <span className="font-mono">{selectedVariant.sku}</span> ·{" "}
+                  {!selectedVariant.isActive
+                    ? "Variant unavailable"
+                    : selectedVariant.inStock && selectedVariant.stockQuantity > 0
+                    ? `${selectedVariant.stockQuantity} in stock`
+                    : "Out of stock"}
+                </p>
+              )}
             </div>
 
-            {/* Color Selection */}
-            {product.colors && product.colors.length > 0 && (
+            {/* Variant / Color Selection */}
+            {variants.length > 0 ? (
               <div className="space-y-2 pt-2">
                 <label className="block text-[11px] font-medium uppercase tracking-widest text-text-muted">
-                  Finish: <span className="text-text-main font-semibold">{selectedColor}</span>
+                  Finish: <span className="text-text-main font-semibold">{selectedVariant?.name || selectedColor}</span>
                 </label>
                 <div className="flex gap-2">
-                  {product.colors.map((c) => (
+                  {variants.map((v) => (
                     <button
-                      key={c.name}
+                      key={v.variantId}
                       type="button"
-                      onClick={() => setSelectedColor(c.name)}
+                      onClick={() => {
+                        setSelectedVariantId(v.variantId);
+                        setSelectedColor(v.name);
+                      }}
                       className={`group relative p-0.5 rounded-full border transition-all ${
-                        selectedColor === c.name
+                        selectedVariantId === v.variantId
                           ? "border-primary ring-2 ring-primary/20"
                           : "border-border hover:border-text-muted"
-                      }`}
-                      title={c.name}
+                      } ${!v.isActive ? "opacity-40" : ""}`}
+                      title={v.isActive ? v.name : `${v.name} (Unavailable)`}
                     >
                       <span
                         className="block w-6 h-6 rounded-full"
-                        style={{ backgroundColor: c.hex }}
+                        style={{ backgroundColor: v.hex }}
                       />
                     </button>
                   ))}
                 </div>
               </div>
+            ) : (
+              product.colors &&
+              product.colors.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  <label className="block text-[11px] font-medium uppercase tracking-widest text-text-muted">
+                    Finish: <span className="text-text-main font-semibold">{selectedColor}</span>
+                  </label>
+                  <div className="flex gap-2">
+                    {product.colors.map((c) => (
+                      <button
+                        key={c.name}
+                        type="button"
+                        onClick={() => setSelectedColor(c.name)}
+                        className={`group relative p-0.5 rounded-full border transition-all ${
+                          selectedColor === c.name
+                            ? "border-primary ring-2 ring-primary/20"
+                            : "border-border hover:border-text-muted"
+                        }`}
+                        title={c.name}
+                      >
+                        <span
+                          className="block w-6 h-6 rounded-full"
+                          style={{ backgroundColor: c.hex }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
             )}
 
             {/* Materials & Dimensions */}
@@ -207,10 +298,15 @@ const QuickViewContent: React.FC<QuickViewContentProps> = ({
                 variant="primary"
                 size="md"
                 onClick={handleAdd}
+                disabled={!canAddToCart}
                 leftIcon={<ShoppingBag className="w-4 h-4" />}
                 className="flex-1"
               >
-                Add to Sanctuary Bag
+                {canAddToCart
+                  ? "Add to Sanctuary Bag"
+                  : !displayPriceApproved
+                  ? "Price on Request"
+                  : "Unavailable"}
               </Button>
             </div>
 
@@ -240,7 +336,12 @@ export interface QuickViewModalProps {
   product: Product | null;
   isOpen: boolean;
   onClose: () => void;
-  onAddToCart: (product: Product, quantity: number, selectedColor?: string) => void;
+  onAddToCart: (
+    product: Product,
+    quantity: number,
+    selectedColor?: string,
+    variantId?: string
+  ) => void;
 }
 
 export const QuickViewModal: React.FC<QuickViewModalProps> = ({

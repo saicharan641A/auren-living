@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -13,8 +13,18 @@ import {
   ProductCard,
   QuickViewModal,
 } from "@/components";
+import {
+  getPublicProductDetail,
+  getPurchasableVariant,
+  isProductPurchasable,
+  isVariantPurchasable,
+  mapProductDetailToProduct,
+  mapProductSummaryToProduct,
+} from "@/lib/catalog-api";
+import { ApiClientError, paiseToRupees } from "@/lib/api";
 import { Product } from "@/types/product.types";
 import {
+  AlertCircle,
   Heart,
   ShoppingBag,
   Truck,
@@ -29,37 +39,45 @@ import {
   Share2,
 } from "lucide-react";
 import { useCartStore } from "@/store/cart.store";
+import { useWishlistStore } from "@/store/wishlist.store";
+import { useRouter } from "next/navigation";
 
 export interface ProductDetailClientProps {
-  product: Product;
-  relatedProducts: Product[];
+  slug: string;
 }
 
 export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
-  product,
-  relatedProducts,
+  slug,
 }) => {
+  const router = useRouter();
   const addItem = useCartStore((state) => state.addItem);
+  const wishlistIds = useWishlistStore((state) => state.productIds);
+  const toggleWishlistStore = useWishlistStore((state) => state.toggleWishlist);
+
+  const [product, setProduct] = useState<Product | null>(null);
+  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   // Gallery state
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [useVariantImage, setUseVariantImage] = useState(false);
 
   // Variant & Quantity state
-  const [selectedColor, setSelectedColor] = useState<string | undefined>(
-    product.colors?.[0]?.name
+  const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(
+    undefined
   );
   const [quantity, setQuantity] = useState(1);
-  const [isWishlisted, setIsWishlisted] = useState(false);
+  const isWishlisted = product ? wishlistIds.includes(product.id) : false;
 
-  // Accordion state (first one open by default)
+  // Accordion state
   const [openAccordion, setOpenAccordion] = useState<string | null>("materials");
-
-  // Toast state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Quick View state for related products
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -68,22 +86,233 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
     }, 3200);
   };
 
-  const handleAddToCart = () => {
-    addItem(product, quantity, selectedColor);
+  const loadProduct = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const res = await getPublicProductDetail(slug, 4, controller.signal);
+      if (controller.signal.aborted) return;
+
+      const mapped = mapProductDetailToProduct(res.product);
+      setProduct(mapped);
+      setRelatedProducts(res.relatedProducts.map(mapProductSummaryToProduct));
+      setNotFound(false);
+      setApiError(null);
+
+      const defaultVariant =
+        getPurchasableVariant(mapped) ?? mapped.variants?.[0];
+      setSelectedVariantId(defaultVariant?.variantId);
+      setUseVariantImage(Boolean(defaultVariant?.image));
+      setSelectedImageIndex(0);
+      setQuantity(1);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof ApiClientError && (err.statusCode === 404 || err.statusCode === 400)) {
+        setNotFound(true);
+        setApiError(err.message);
+      } else {
+        setApiError(
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to load product details. Please try again."
+        );
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    async function init() {
+      await loadProduct();
+    }
+    void init();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [loadProduct]);
+
+  if (loading && !product) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background text-text-main">
+        <Header />
+        <main className="flex-1 py-10 sm:py-16">
+          <Container size="2xl">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 animate-pulse">
+              <div className="lg:col-span-7 aspect-[4/5] bg-surface rounded-card border border-border" />
+              <div className="lg:col-span-5 space-y-6">
+                <div className="h-4 w-28 bg-surface-subtle rounded" />
+                <div className="h-10 w-3/4 bg-surface rounded" />
+                <div className="h-6 w-36 bg-surface rounded" />
+                <div className="h-24 w-full bg-surface-subtle rounded" />
+              </div>
+            </div>
+          </Container>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (notFound) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background text-text-main">
+        <Header />
+        <main className="flex-1 py-20">
+          <Container size="md">
+            <div className="bg-surface border border-border rounded-card p-10 text-center">
+              <AlertCircle className="w-8 h-8 text-text-muted mx-auto mb-3" />
+              <h1 className="font-heading text-2xl text-primary mb-2">
+                Artifact Not Found
+              </h1>
+              <p className="text-sm text-text-muted mb-6">
+                This piece may be unpublished, unavailable, or the address may be incorrect.
+              </p>
+              <Link href="/products">
+                <Button variant="primary" size="md">
+                  Browse All Artifacts
+                </Button>
+              </Link>
+              <Link href="/collections" className="ml-3">
+                <Button variant="outline" size="md">
+                  Explore Collections
+                </Button>
+              </Link>
+            </div>
+          </Container>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (apiError && !product) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background text-text-main">
+        <Header />
+        <main className="flex-1 py-20">
+          <Container size="md">
+            <div className="bg-surface border border-border rounded-card p-10 text-center">
+              <AlertCircle className="w-8 h-8 text-error mx-auto mb-3" />
+              <h1 className="font-heading text-2xl text-primary mb-2">
+                Unable to Load Product
+              </h1>
+              <p className="text-sm text-text-muted mb-6">{apiError}</p>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  setLoading(true);
+                  setApiError(null);
+                  void loadProduct();
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          </Container>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (!product) return null;
+
+  const variants = product.variants ?? [];
+  const selectedVariant = variants.find((v) => v.variantId === selectedVariantId);
+  const selectedColor = selectedVariant?.name;
+
+  const displayPriceApproved = selectedVariant
+    ? selectedVariant.isPriceApproved === true &&
+      typeof selectedVariant.pricePaise === "number" &&
+      selectedVariant.pricePaise > 0
+    : product.isPriceApproved !== false && product.price > 0;
+
+  const displayPrice = selectedVariant
+    ? displayPriceApproved
+      ? paiseToRupees(selectedVariant.pricePaise as number)
+      : 0
+    : product.price;
+
+  const displayOriginalPrice =
+    selectedVariant &&
+    displayPriceApproved &&
+    typeof selectedVariant.originalPricePaise === "number" &&
+    selectedVariant.originalPricePaise > (selectedVariant.pricePaise as number)
+      ? paiseToRupees(selectedVariant.originalPricePaise)
+      : !selectedVariant
+      ? product.originalPrice
+      : undefined;
+
+  const canPurchase = selectedVariant
+    ? isVariantPurchasable(selectedVariant)
+    : isProductPurchasable(product);
+
+  const maxStock = selectedVariant ? selectedVariant.stockQuantity : undefined;
+
+  const handleAddToCart = async () => {
+    if (!canPurchase) {
+      showToast("This configuration is currently unavailable for purchase.");
+      return;
+    }
+    const productForCart: Product = selectedVariant
+      ? {
+          ...product,
+          price: displayPrice,
+          originalPrice: displayOriginalPrice,
+          isPriceApproved: displayPriceApproved,
+          pricePaise: selectedVariant.pricePaise,
+          originalPricePaise: selectedVariant.originalPricePaise,
+        }
+      : product;
+    const res = await addItem(
+      productForCart,
+      quantity,
+      selectedColor,
+      selectedVariant?.variantId
+    );
+    if (!res.ok) {
+      showToast(res.error || "Unable to add this piece to your Sanctuary Bag.");
+      return;
+    }
     const colorNotice = selectedColor ? ` (${selectedColor})` : "";
     showToast(`Added ${quantity}× "${product.name}${colorNotice}" to Sanctuary Bag`);
   };
 
-  const handleRelatedAddToCart = (p: Product) => {
-    addItem(p, 1);
+  const handleRelatedAddToCart = async (p: Product) => {
+    if (!isProductPurchasable(p)) {
+      showToast(`"${p.name}" is currently unavailable for purchase.`);
+      return;
+    }
+    const v = getPurchasableVariant(p);
+    const res = await addItem(p, 1, v?.name, v?.variantId);
+    if (!res.ok) {
+      showToast(res.error || "Unable to add this piece to your Sanctuary Bag.");
+      return;
+    }
     showToast(`Added 1× "${p.name}" to Sanctuary Bag`);
   };
 
-  const toggleWishlist = () => {
-    const nextState = !isWishlisted;
-    setIsWishlisted(nextState);
+  const toggleWishlist = async () => {
+    if (!product) return;
+    const res = await toggleWishlistStore(product.id);
+    if (res.requiresAuth) {
+      router.push(
+        `/account/login?redirect=${encodeURIComponent(`/products/${product.slug || product.id}`)}`
+      );
+      return;
+    }
+    if (!res.ok) {
+      showToast(res.error || "Unable to update wishlist.");
+      return;
+    }
     showToast(
-      nextState
+      res.isWishlisted
         ? `Added "${product.name}" to your Private Wishlist`
         : `Removed "${product.name}" from your Wishlist`
     );
@@ -93,7 +322,11 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
     setOpenAccordion((prev) => (prev === id ? null : id));
   };
 
-  const currentImage = product.images[selectedImageIndex] || product.images[0];
+  const currentImage =
+    (useVariantImage && selectedVariant?.image) ||
+    product.images[selectedImageIndex] ||
+    product.images[0] ||
+    "/brands/auren-living/logos/logo-mark.svg";
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-text-main selection:bg-accent selection:text-white">
@@ -137,7 +370,10 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => setSelectedImageIndex(idx)}
+                      onClick={() => {
+                        setSelectedImageIndex(idx);
+                        setUseVariantImage(false);
+                      }}
                       className={`relative w-20 h-24 sm:w-20 sm:h-24 rounded-card overflow-hidden border transition-all cursor-pointer ${
                         selectedImageIndex === idx
                           ? "border-primary ring-2 ring-primary/20 opacity-100"
@@ -234,32 +470,59 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-1.5 text-success font-medium">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>In Stock • Ready to Dispatch</span>
-                  </div>
+                  {selectedVariant ? (
+                    !selectedVariant.isActive ? (
+                      <div className="flex items-center gap-1.5 text-error font-medium">
+                        <span>Variant Unavailable</span>
+                      </div>
+                    ) : selectedVariant.inStock && selectedVariant.stockQuantity > 0 ? (
+                      <div className="flex items-center gap-1.5 text-success font-medium">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>In Stock ({selectedVariant.stockQuantity} available)</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-error font-medium">
+                        <span>Out of Stock</span>
+                      </div>
+                    )
+                  ) : product.inStock !== false ? (
+                    <div className="flex items-center gap-1.5 text-success font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>In Stock • Ready to Dispatch</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-error font-medium">
+                      <span>Out of Stock</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Price Display */}
                 <div className="pt-4">
                   <Price
-                    price={product.price}
-                    originalPrice={product.originalPrice}
+                    price={displayPrice}
+                    originalPrice={displayOriginalPrice}
+                    isPriceApproved={displayPriceApproved}
                     size="lg"
                   />
+                  {selectedVariant && (
+                    <p className="mt-1 text-xs text-text-muted">
+                      SKU: <span className="font-mono">{selectedVariant.sku}</span>
+                    </p>
+                  )}
                 </div>
               </div>
 
               {/* Description Paragraph */}
               <div className="text-xs sm:text-sm text-text-muted font-light leading-relaxed space-y-3">
                 <p>
-                  Conceived as an architectural centerpiece for tranquil residential sanctuaries. 
-                  Every element celebrates the raw, unhurried honesty of authentic materials—free from composite veneers or artificial coatings.
+                  {product.description ||
+                    "Conceived as an architectural centerpiece for tranquil residential sanctuaries."}
                 </p>
               </div>
 
-              {/* Finish / Color Variant Selector */}
-              {product.colors && product.colors.length > 0 && (
+              {/* Finish / Variant Selector */}
+              {variants.length > 0 && (
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium uppercase tracking-widest text-text-muted text-[11px]">
@@ -271,21 +534,25 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
                   </div>
 
                   <div className="flex gap-3">
-                    {product.colors.map((c) => (
+                    {variants.map((v) => (
                       <button
-                        key={c.name}
+                        key={v.variantId}
                         type="button"
-                        onClick={() => setSelectedColor(c.name)}
+                        onClick={() => {
+                          setSelectedVariantId(v.variantId);
+                          setUseVariantImage(Boolean(v.image));
+                          setQuantity(1);
+                        }}
                         className={`group relative p-1 rounded-full border transition-all cursor-pointer ${
-                          selectedColor === c.name
+                          selectedVariantId === v.variantId
                             ? "border-primary ring-2 ring-primary/20 scale-105"
                             : "border-border hover:border-text-muted"
-                        }`}
-                        title={c.name}
+                        } ${!v.isActive ? "opacity-40" : ""}`}
+                        title={v.isActive ? v.name : `${v.name} (Unavailable)`}
                       >
                         <span
                           className="block w-7 h-7 rounded-full shadow-inner"
-                          style={{ backgroundColor: c.hex }}
+                          style={{ backgroundColor: v.hex }}
                         />
                       </button>
                     ))}
@@ -352,10 +619,15 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
                     variant="primary"
                     size="lg"
                     onClick={handleAddToCart}
+                    disabled={!canPurchase}
                     leftIcon={<ShoppingBag className="w-4 h-4" />}
                     className="flex-1 shadow-card"
                   >
-                    Add to Sanctuary Bag
+                    {canPurchase
+                      ? "Add to Sanctuary Bag"
+                      : !displayPriceApproved
+                      ? "Price on Request"
+                      : "Currently Unavailable"}
                   </Button>
 
                   {/* Wishlist Button */}
@@ -561,8 +833,12 @@ export const ProductDetailClient: React.FC<ProductDetailClientProps> = ({
           setIsQuickViewOpen(false);
           setQuickViewProduct(null);
         }}
-        onAddToCart={(p, q, c) => {
-          addItem(p, q, c);
+        onAddToCart={async (p, q, c, vId) => {
+          const res = await addItem(p, q, c, vId);
+          if (!res.ok) {
+            showToast(res.error || "Unable to add this piece to your Sanctuary Bag.");
+            return;
+          }
           const colorNotice = c ? ` (${c})` : "";
           showToast(`Added ${q}× "${p.name}${colorNotice}" to Sanctuary Bag`);
         }}

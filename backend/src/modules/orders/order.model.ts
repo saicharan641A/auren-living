@@ -8,6 +8,9 @@ export const ORDER_STATUSES = [
   "awaiting_payment",
   "placed",
   "confirmed",
+  "processing",
+  "shipped",
+  "delivered",
   "cancelled",
   "expired",
   "manual_review",
@@ -64,6 +67,14 @@ export interface OrderDocument extends Document {
     tier: DeliveryTier;
     label: string;
     window?: string;
+    notes?: string;
+  };
+  shipment?: {
+    carrier: string;
+    trackingNumber: string;
+    trackingUrl?: string;
+    dispatchedAt?: Date;
+    estimatedDelivery?: string;
     notes?: string;
   };
   paymentMethod: PaymentMethod;
@@ -132,6 +143,17 @@ const OrderSchema = new Schema<OrderDocument>(
       label: { type: String, required: true, trim: true },
       window: { type: String, trim: true },
       notes: { type: String, trim: true },
+    },
+    shipment: {
+      type: {
+        carrier: { type: String, required: true, trim: true },
+        trackingNumber: { type: String, required: true, trim: true },
+        trackingUrl: { type: String, trim: true },
+        dispatchedAt: { type: Date },
+        estimatedDelivery: { type: String, trim: true },
+        notes: { type: String, trim: true },
+      },
+      default: undefined,
     },
     paymentMethod: { type: String, required: true, enum: PAYMENT_METHODS },
     orderStatus: { type: String, required: true, enum: ORDER_STATUSES },

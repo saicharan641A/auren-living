@@ -53,7 +53,10 @@ export const CheckoutStatusClient: React.FC = () => {
     );
 
   const runVerification = useCallback(async () => {
-    const orderIdFromUrl = searchParams.get("order_id")?.trim() || null;
+    const orderIdFromUrl =
+      searchParams.get("order_id")?.trim() ||
+      searchParams.get("orderReference")?.trim() ||
+      null;
 
     let pending: PendingPaymentSession | null = null;
     if (typeof window !== "undefined") {
@@ -72,7 +75,11 @@ export const CheckoutStatusClient: React.FC = () => {
 
     if (pending?.paymentReference) {
       latestPayment = await getPaymentStatus(pending.paymentReference);
-      setPaymentStatus(latestPayment);
+      setPaymentStatus((prev) =>
+        prev?.status === "paid" && latestPayment?.status !== "paid"
+          ? prev
+          : latestPayment
+      );
     }
 
     const resolvedOrderRef = latestPayment?.orderReference || targetOrderRef;
@@ -84,16 +91,27 @@ export const CheckoutStatusClient: React.FC = () => {
     }
 
     const orderRes = await getOrderByReference(resolvedOrderRef);
-    setOrder(orderRes.order);
+    setOrder((prev) =>
+      prev?.paymentStatus === "paid" && orderRes.order.paymentStatus !== "paid"
+        ? prev
+        : orderRes.order
+    );
 
     // Clear cart ONLY after authoritative backend verification of paid/confirmed status
+    // AND only if this browser session still has the matching pending payment marker,
+    // so a late/revisited status check cannot clear a newly created cart.
     if (
       orderRes.order.orderStatus === "confirmed" &&
       orderRes.order.paymentStatus === "paid"
     ) {
-      clearCart();
-      if (typeof window !== "undefined") {
-        window.sessionStorage.removeItem("auren-pending-payment");
+      const hasMatchingPendingCheckout =
+        pending?.orderReference === orderRes.order.orderReference;
+      if (hasMatchingPendingCheckout) {
+        if (typeof window !== "undefined") {
+          window.sessionStorage.removeItem("auren-pending-payment");
+          window.sessionStorage.removeItem("auren-checkout-idempotency");
+        }
+        await clearCart();
       }
     }
   }, [clearCart, searchParams]);

@@ -1,3 +1,5 @@
+export { useAuthStore, type AuthStatus } from "./auth.store";
+export { useWishlistStore } from "./wishlist.store";
 export {
   useCartStore,
   useHasHydrated,
@@ -7,12 +9,9 @@ export {
   getCartItemCount,
   calculateShippingEstimate,
   calculateTaxEstimate,
+  type CartItem,
+  type CartSelectedColor,
+  type CartActionResult,
+  type ShippingEstimate,
+  type TaxEstimate,
 } from "./cart.store";
-
-export type {
-  CartItem,
-  CartSelectedColor,
-  ShippingEstimate,
-  TaxEstimate,
-} from "./cart.store";
-

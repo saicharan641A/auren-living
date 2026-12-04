@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession, Types } from "mongoose";
 import { GUEST_CART_TTL_SECONDS } from "../../config/auth.js";
 import { ApiError } from "../../utils/apiError.js";
+import { isValidPaise } from "../../utils/money.js";
 import { generateSecureToken, hashTokenSha256 } from "../../utils/security.js";
 import { CategoryModel, type CategoryDocument } from "../categories/category.model.js";
 import { ProductModel, type ProductDocument, type ProductVariant } from "../products/product.model.js";
@@ -129,6 +130,13 @@ async function loadValidatedVariant(
   return { product, category, variant };
 }
 
+function isVariantPriceApproved(variant: ProductVariant): boolean {
+  return (
+    variant.isPriceApproved === true &&
+    isValidPaise(variant.pricePaise, { allowZero: false })
+  );
+}
+
 async function findExistingCart(actor: CartActor): Promise<CartDocument | null> {
   if (actor.userId) {
     return CartModel.findOne({ user: actor.userId });
@@ -168,6 +176,13 @@ export async function addCartItem(
   input: { productId: string; variantId: string; quantity: number }
 ): Promise<CartMutationResult> {
   const { product, variant } = await loadValidatedVariant(input.productId, input.variantId);
+
+  if (!isVariantPriceApproved(variant)) {
+    throw ApiError.conflict(
+      "This product configuration is awaiting price approval and cannot be added to your bag",
+      "CART_PRICE_NOT_APPROVED"
+    );
+  }
 
   return withCartConcurrencyRetry(async () => {
     let cart = await findExistingCart(actor);
@@ -246,6 +261,13 @@ export async function updateCartItemQuantity(
 ): Promise<CartDTO> {
   const { productId, variantId } = parseCartItemId(itemId);
   const { variant } = await loadValidatedVariant(productId, variantId);
+
+  if (!isVariantPriceApproved(variant)) {
+    throw ApiError.conflict(
+      "This product configuration is awaiting price approval and cannot be updated",
+      "CART_PRICE_NOT_APPROVED"
+    );
+  }
 
   if (quantity > MAX_CART_ITEM_QUANTITY) {
     throw ApiError.badRequest(
@@ -393,7 +415,8 @@ async function applyGuestItemsToUserCart(
       !category ||
       !category.isActive ||
       !variant ||
-      !variant.isActive
+      !variant.isActive ||
+      !isVariantPriceApproved(variant)
     ) {
       skippedItems.push({
         productId,
