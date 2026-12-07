@@ -26,6 +26,7 @@ import { RevenueAnalyticsSection } from "./RevenueAnalyticsSection";
 import { OrderAnalyticsSection } from "./OrderAnalyticsSection";
 import { InventoryAnalyticsSection } from "./InventoryAnalyticsSection";
 import { CustomerAnalyticsSection } from "./CustomerAnalyticsSection";
+import { AnalyticsExportSection } from "./AnalyticsExportSection";
 
 const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   awaiting_payment: "Awaiting Payment",
@@ -212,6 +213,8 @@ export function AdminDashboardOverviewClient() {
           Refresh
         </Button>
       </div>
+
+      <AnalyticsExportSection />
 
       {loading && !data ? (
         <OverviewSkeleton />

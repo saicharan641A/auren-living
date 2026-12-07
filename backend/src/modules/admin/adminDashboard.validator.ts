@@ -78,8 +78,60 @@ export const dashboardCustomersQuerySchema = z
     path: ["toDate"],
   });
 
+export const dashboardExportSalesQuerySchema = z
+  .object({
+    fromDate: z.coerce.date().optional(),
+    toDate: z.coerce.date().optional(),
+    includeNonPaid: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((val) => val === "true"),
+  })
+  .strict()
+  .refine((d) => hasValidDateRange(d.fromDate, d.toDate), {
+    message: "fromDate must be before or equal to toDate",
+    path: ["fromDate"],
+  });
+
+export const dashboardExportCustomersQuerySchema = z
+  .object({
+    fromDate: z.coerce.date().optional(),
+    toDate: z.coerce.date().optional(),
+  })
+  .strict()
+  .refine((d) => hasValidDateRange(d.fromDate, d.toDate), {
+    message: "fromDate must be before or equal to toDate",
+    path: ["fromDate"],
+  });
+
+export const dashboardExportInventoryQuerySchema = z
+  .object({
+    lowStockThreshold: z.coerce.number().int().min(1).max(1000).default(5),
+  })
+  .strict();
+
+export const dashboardExportCompleteQuerySchema = z
+  .object({
+    fromDate: z.coerce.date().optional(),
+    toDate: z.coerce.date().optional(),
+    lowStockThreshold: z.coerce.number().int().min(1).max(1000).default(5),
+    includeNonPaid: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((val) => val === "true"),
+  })
+  .strict()
+  .refine((d) => hasValidDateRange(d.fromDate, d.toDate), {
+    message: "fromDate must be before or equal to toDate",
+    path: ["fromDate"],
+  });
+
 export type DashboardOverviewQuery = z.infer<typeof dashboardOverviewQuerySchema>;
 export type DashboardRevenueQuery = z.infer<typeof dashboardRevenueQuerySchema>;
 export type DashboardOrdersQuery = z.infer<typeof dashboardOrdersQuerySchema>;
 export type DashboardInventoryQuery = z.infer<typeof dashboardInventoryQuerySchema>;
 export type DashboardCustomersQuery = z.infer<typeof dashboardCustomersQuerySchema>;
+export type DashboardExportSalesQuery = z.infer<typeof dashboardExportSalesQuerySchema>;
+export type DashboardExportCustomersQuery = z.infer<typeof dashboardExportCustomersQuerySchema>;
+export type DashboardExportInventoryQuery = z.infer<typeof dashboardExportInventoryQuerySchema>;
+export type DashboardExportCompleteQuery = z.infer<typeof dashboardExportCompleteQuerySchema>;

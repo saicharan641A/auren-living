@@ -1,4 +1,10 @@
-import { apiRequest, type DeliveryTier, type PaymentMethod } from "./api";
+import {
+  ApiClientError,
+  apiRequest,
+  getApiBaseUrl,
+  type DeliveryTier,
+  type PaymentMethod,
+} from "./api";
 
 // ---------------------------------------------------------------------------
 // Shared Admin / Auth Types (Matches Backend Phases 3, 6, 8A, 8G)
@@ -905,6 +911,75 @@ export async function getAdminDashboardCustomers(
     method: "GET",
     signal,
   });
+}
+
+export type DashboardExportKind = "sales" | "customers" | "inventory" | "complete";
+
+export interface DashboardExportQuery {
+  fromDate?: string;
+  toDate?: string;
+  lowStockThreshold?: number;
+  includeNonPaid?: boolean;
+}
+
+export async function downloadAdminDashboardExport(
+  kind: DashboardExportKind,
+  query?: DashboardExportQuery
+): Promise<{ filename: string }> {
+  const qs = buildQueryString({
+    fromDate: kind === "inventory" ? undefined : query?.fromDate,
+    toDate: kind === "inventory" ? undefined : query?.toDate,
+    lowStockThreshold:
+      kind === "inventory" || kind === "complete"
+        ? query?.lowStockThreshold
+        : undefined,
+    includeNonPaid:
+      (kind === "sales" || kind === "complete") && query?.includeNonPaid
+        ? "true"
+        : undefined,
+  });
+
+  const url = `${getApiBaseUrl()}/admin/dashboard/export/${kind}${qs}`;
+  const res = await fetch(url, {
+    method: "GET",
+    credentials: "include",
+  });
+
+  if (!res.ok) {
+    let message = "Unable to export analytics report right now.";
+    let code = "EXPORT_FAILED";
+    try {
+      const json = (await res.json()) as {
+        message?: string;
+        error?: { code?: string; message?: string };
+      };
+      message = json.error?.message || json.message || message;
+      code = json.error?.code || code;
+    } catch {
+      // Non-JSON error response
+    }
+    throw new ApiClientError(res.status, code, message);
+  }
+
+  const disposition = res.headers.get("content-disposition") || "";
+  const match = /filename="?([^";\n]+)"?/i.exec(disposition);
+  const ext = kind === "complete" ? "xlsx" : "csv";
+  const filename = match?.[1] || `auren-${kind}-analytics.${ext}`;
+
+  const blob = await res.blob();
+  const objectUrl = window.URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    window.URL.revokeObjectURL(objectUrl);
+  }
+
+  return { filename };
 }
 
 export async function getAdminOrders(
