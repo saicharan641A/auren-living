@@ -12,6 +12,7 @@ const ProductVariantSchema = new Schema({
     variantId: { type: String, required: true, trim: true, minlength: 1 },
     sku: { type: String, required: true, trim: true, uppercase: true, minlength: 1 },
     name: { type: String, required: true, trim: true },
+    colorName: { type: String, trim: true },
     hex: { type: String, required: true, trim: true },
     image: { type: String, trim: true },
     pricePaise: {
@@ -60,10 +61,20 @@ const ProductSchema = new Schema({
     images: { type: [String], default: [] },
     materials: { type: [String], default: [] },
     dimensions: { type: String, default: "", trim: true },
+    weight: { type: String, default: "", trim: true },
     specs: { type: Map, of: String, default: () => new Map() },
     careInstructions: { type: String, default: "", trim: true },
     origin: { type: String, default: "", trim: true },
     leadTime: { type: String, default: "", trim: true },
+    seo: {
+        type: {
+            metaTitle: { type: String, default: "", trim: true },
+            metaDescription: { type: String, default: "", trim: true },
+            ogImage: { type: String, default: "", trim: true },
+        },
+        _id: false,
+        default: undefined,
+    },
     rating: { type: Number, default: 0, min: 0, max: 5 },
     reviewCount: { type: Number, default: 0, min: 0 },
     isNewArrival: { type: Boolean, default: false },

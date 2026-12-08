@@ -1,3 +1,4 @@
+import path from "node:path";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -21,8 +22,9 @@ import { paymentRouter } from "./modules/payments/payment.routes.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
 export const app = express();
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors(createCorsOptions()));
+app.use("/uploads", express.static(path.resolve("uploads")));
 // Capture raw request body for payment webhook HMAC verification before general JSON parsing
 app.use("/api/v1/payments/webhook", express.raw({ type: "application/json", limit: "1mb" }));
 app.use(express.json({ limit: "1mb" }));

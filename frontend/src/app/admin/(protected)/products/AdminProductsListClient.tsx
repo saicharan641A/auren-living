@@ -2,17 +2,26 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  Archive,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  History,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import {
+  duplicateAdminProduct,
   getAdminCategories,
   getAdminProducts,
+  updateAdminProductStatus,
   type AdminCategoryDTO,
   type AdminListProductsQuery,
   type AdminListProductsResponse,
@@ -69,10 +78,16 @@ function summarizePricing(product: AdminProductDTO): {
 }
 
 export function AdminProductsListClient() {
+  const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [publishedFilter, setPublishedFilter] = useState<"" | "true" | "false">("");
   const [activeFilter, setActiveFilter] = useState<"" | "true" | "false">("");
+  const [busyProductId, setBusyProductId] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   const [appliedQuery, setAppliedQuery] = useState<AdminListProductsQuery>({
     page: 1,
@@ -184,6 +199,58 @@ export function AdminProductsListClient() {
     void fetchProducts(appliedQuery);
   };
 
+  const handleDuplicate = async (product: AdminProductDTO) => {
+    setBusyProductId(product.id);
+    setActionNotice(null);
+    try {
+      const res = await duplicateAdminProduct(product.id);
+      setActionNotice({
+        type: "success",
+        message: `Duplicated "${product.name}" as draft "${res.product.name}".`,
+      });
+      router.push(`/admin/products/${encodeURIComponent(res.product.id)}/edit`);
+    } catch (err) {
+      setActionNotice({
+        type: "error",
+        message:
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to duplicate product.",
+      });
+    } finally {
+      setBusyProductId(null);
+    }
+  };
+
+  const handleToggleArchive = async (product: AdminProductDTO) => {
+    setBusyProductId(product.id);
+    setActionNotice(null);
+    const nextActive = !product.isActive;
+    try {
+      await updateAdminProductStatus(product.id, {
+        isActive: nextActive,
+        ...(nextActive ? {} : { isPublished: false }),
+      });
+      setActionNotice({
+        type: "success",
+        message: nextActive
+          ? `Restored "${product.name}" to active catalog.`
+          : `Archived "${product.name}".`,
+      });
+      void fetchProducts(appliedQuery);
+    } catch (err) {
+      setActionNotice({
+        type: "error",
+        message:
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to update product status.",
+      });
+    } finally {
+      setBusyProductId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
@@ -199,22 +266,59 @@ export function AdminProductsListClient() {
           </p>
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleRetry}
-          disabled={loading}
-          leftIcon={
-            <RefreshCw
-              className={cn("w-3.5 h-3.5", loading && "animate-spin")}
-              aria-hidden="true"
-            />
-          }
-        >
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/products/new"
+            className="inline-flex items-center gap-1.5 h-9 px-4 text-[11px] uppercase tracking-widest font-medium bg-primary text-primary-foreground rounded-[var(--radius-btn)] hover:bg-primary-hover transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Add Product
+          </Link>
+          <Link
+            href="/admin/products/import"
+            className="inline-flex items-center gap-1.5 h-9 px-4 text-[11px] uppercase tracking-widest font-medium border border-border rounded-[var(--radius-btn)] text-primary hover:bg-surface-subtle transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            Import Products
+          </Link>
+          <Link
+            href="/admin/products/import/history"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-[11px] uppercase tracking-widest font-medium border border-border rounded-[var(--radius-btn)] text-text-muted hover:text-primary hover:bg-surface-subtle transition-colors"
+          >
+            <History className="w-3.5 h-3.5" aria-hidden="true" />
+            Import History
+          </Link>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleRetry}
+            disabled={loading}
+            leftIcon={
+              <RefreshCw
+                className={cn("w-3.5 h-3.5", loading && "animate-spin")}
+                aria-hidden="true"
+              />
+            }
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
+
+      {actionNotice && (
+        <div
+          role={actionNotice.type === "error" ? "alert" : "status"}
+          className={cn(
+            "px-4 py-3 text-sm border rounded-[var(--radius-card)]",
+            actionNotice.type === "error"
+              ? "bg-error/10 border-error/30 text-error"
+              : "bg-success/10 border-success/30 text-success"
+          )}
+        >
+          {actionNotice.message}
+        </div>
+      )}
 
       {/* Filters */}
       <section
@@ -418,8 +522,11 @@ export function AdminProductsListClient() {
                       <th scope="col" className="py-3 px-4 font-medium">
                         Pricing
                       </th>
-                      <th scope="col" className="py-3 px-6 font-medium text-right">
+                      <th scope="col" className="py-3 px-4 font-medium text-right">
                         Stock
+                      </th>
+                      <th scope="col" className="py-3 px-6 font-medium text-right">
+                        Actions
                       </th>
                     </tr>
                   </thead>
@@ -491,8 +598,52 @@ export function AdminProductsListClient() {
                               {pricing.label}
                             </span>
                           </td>
-                          <td className="py-3.5 px-6 text-right font-medium text-primary tabular-nums">
+                          <td className="py-3.5 px-4 text-right font-medium text-primary tabular-nums">
                             {totalStock}
+                          </td>
+                          <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <Link
+                                href={`/admin/products/${encodeURIComponent(product.id)}/edit`}
+                                className="text-xs font-medium text-primary hover:underline"
+                              >
+                                Edit
+                              </Link>
+                              <button
+                                type="button"
+                                disabled={busyProductId === product.id}
+                                onClick={() => void handleDuplicate(product)}
+                                title="Duplicate as draft"
+                                className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary disabled:opacity-40"
+                              >
+                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                Duplicate
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyProductId === product.id}
+                                onClick={() => void handleToggleArchive(product)}
+                                title={product.isActive ? "Archive product" : "Restore product"}
+                                className={cn(
+                                  "inline-flex items-center gap-1 text-xs disabled:opacity-40",
+                                  product.isActive
+                                    ? "text-text-muted hover:text-error"
+                                    : "text-success hover:underline"
+                                )}
+                              >
+                                {product.isActive ? (
+                                  <>
+                                    <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Archive
+                                  </>
+                                ) : (
+                                  <>
+                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Restore
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -562,6 +713,33 @@ export function AdminProductsListClient() {
                         >
                           {pricing.label}
                         </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <Link
+                          href={`/admin/products/${encodeURIComponent(product.id)}/edit`}
+                          className="text-xs font-medium text-primary hover:underline"
+                        >
+                          Edit
+                        </Link>
+                        <button
+                          type="button"
+                          disabled={busyProductId === product.id}
+                          onClick={() => void handleDuplicate(product)}
+                          className="text-xs text-text-muted hover:text-primary"
+                        >
+                          Duplicate
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyProductId === product.id}
+                          onClick={() => void handleToggleArchive(product)}
+                          className={cn(
+                            "text-xs",
+                            product.isActive ? "text-error" : "text-success"
+                          )}
+                        >
+                          {product.isActive ? "Archive" : "Restore"}
+                        </button>
                       </div>
                     </li>
                   );

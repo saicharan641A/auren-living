@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Types } from "mongoose";
 import { ApiError } from "../../utils/apiError.js";
 import { CategoryModel, type CategoryDocument } from "../categories/category.model.js";
@@ -314,4 +315,74 @@ export async function updateAdminProductStatus(
 
   const category = await CategoryModel.findById(doc.category).select("_id name slug");
   return serializeAdminProduct(doc, category);
+}
+
+export async function duplicateAdminProduct(
+  productId: string
+): Promise<AdminProductDTO> {
+  const source = await ProductModel.findById(productId);
+  if (!source) {
+    throw ApiError.notFound("Product not found", "PRODUCT_NOT_FOUND");
+  }
+
+  const category = await CategoryModel.findById(source.category).select("_id name slug");
+  if (!category) {
+    throw ApiError.notFound("Referenced category not found", "CATEGORY_NOT_FOUND");
+  }
+
+  const suffix = crypto.randomBytes(3).toString("hex");
+  const slugBase = source.slug.slice(0, 100);
+  const newSlug = `${slugBase}-copy-${suffix}`;
+
+  const specsObj: Record<string, string> = {};
+  if (source.specs instanceof Map) {
+    for (const [k, v] of source.specs.entries()) {
+      specsObj[k] = v;
+    }
+  }
+
+  const clonedVariants = source.variants.map((v, idx) => ({
+    variantId: `${v.variantId.slice(0, 50)}_copy_${suffix}_${idx + 1}`,
+    sku: `${v.sku.slice(0, 42)}-COPY-${suffix.toUpperCase()}-${idx + 1}`,
+    name: v.name,
+    ...(v.colorName ? { colorName: v.colorName } : {}),
+    hex: v.hex,
+    ...(v.image ? { image: v.image } : {}),
+    pricePaise: null,
+    originalPricePaise: null,
+    isPriceApproved: false,
+    stockQuantity: 0,
+    isActive: v.isActive,
+  }));
+
+  try {
+    const doc = await ProductModel.create({
+      name: `${source.name.slice(0, 148)} (Copy)`,
+      slug: newSlug,
+      subtitle: source.subtitle,
+      description: source.description,
+      category: source.category,
+      ...(source.subCategorySlug ? { subCategorySlug: source.subCategorySlug } : {}),
+      images: [...source.images],
+      materials: [...source.materials],
+      dimensions: source.dimensions,
+      ...(source.weight ? { weight: source.weight } : {}),
+      specs: specsObj,
+      careInstructions: source.careInstructions,
+      origin: source.origin,
+      leadTime: source.leadTime,
+      ...(source.seo ? { seo: { ...source.seo } } : {}),
+      rating: 0,
+      reviewCount: 0,
+      isNewArrival: false,
+      isBestseller: false,
+      isPublished: false,
+      isActive: true,
+      variants: clonedVariants,
+    });
+
+    return serializeAdminProduct(doc, category);
+  } catch (error) {
+    handleMongoWriteError(error);
+  }
 }

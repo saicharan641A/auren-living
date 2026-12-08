@@ -3,15 +3,26 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  Archive,
   ArrowLeft,
+  Copy,
+  Eye,
   Layers,
   Package,
   RefreshCw,
+  RotateCcw,
+  Warehouse,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { getAdminProduct, type AdminProductDTO } from "@/lib/admin-api";
+import {
+  duplicateAdminProduct,
+  getAdminProduct,
+  updateAdminProductStatus,
+  type AdminProductDTO,
+} from "@/lib/admin-api";
 import { ApiClientError, isBackendObjectId, paiseToRupees } from "@/lib/api";
 import { formatCurrency } from "@/lib/currency";
 import { cn } from "@/lib/utils";
@@ -30,6 +41,7 @@ export function AdminProductDetailClient({
 }: {
   productId: string;
 }) {
+  const router = useRouter();
   const isValidId = isBackendObjectId(productId);
 
   const [product, setProduct] = useState<AdminProductDTO | null>(null);
@@ -38,6 +50,8 @@ export function AdminProductDetailClient({
   const [apiError, setApiError] = useState<string | null>(
     isValidId ? null : "Invalid product ID format."
   );
+  const [mutating, setMutating] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
@@ -92,6 +106,42 @@ export function AdminProductDetailClient({
     setLoading(true);
     setApiError(null);
     void loadProduct();
+  };
+
+  const handleDuplicate = async () => {
+    if (!product) return;
+    setMutating(true);
+    setActionError(null);
+    try {
+      const res = await duplicateAdminProduct(product.id);
+      router.push(`/admin/products/${encodeURIComponent(res.product.id)}/edit`);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : "Failed to duplicate product."
+      );
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleToggleArchive = async () => {
+    if (!product) return;
+    setMutating(true);
+    setActionError(null);
+    const nextActive = !product.isActive;
+    try {
+      const res = await updateAdminProductStatus(product.id, {
+        isActive: nextActive,
+        ...(nextActive ? {} : { isPublished: false }),
+      });
+      setProduct(res.product);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : "Failed to update status."
+      );
+    } finally {
+      setMutating(false);
+    }
   };
 
   if (loading && !product) {
@@ -186,13 +236,54 @@ export function AdminProductDetailClient({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href={`/admin/products/${encodeURIComponent(product.id)}/edit`}
             className="inline-flex items-center justify-center h-9 px-4 text-[11px] uppercase tracking-widest font-medium bg-primary text-primary-foreground rounded-[var(--radius-btn)] hover:bg-primary-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             Edit Product
           </Link>
+          <Link
+            href={`/admin/inventory/${encodeURIComponent(product.id)}`}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-[11px] uppercase tracking-widest font-medium border border-border rounded-[var(--radius-btn)] text-primary hover:bg-surface-subtle transition-colors"
+          >
+            <Warehouse className="w-3.5 h-3.5" aria-hidden="true" />
+            Adjust Stock
+          </Link>
+          <Link
+            href={`/products/${encodeURIComponent(product.slug)}`}
+            target="_blank"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-[11px] uppercase tracking-widest font-medium border border-border rounded-[var(--radius-btn)] text-primary hover:bg-surface-subtle transition-colors"
+          >
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            Preview
+          </Link>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={mutating}
+            onClick={() => void handleDuplicate()}
+            leftIcon={<Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+          >
+            Duplicate
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={mutating}
+            onClick={() => void handleToggleArchive()}
+            leftIcon={
+              product.isActive ? (
+                <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              )
+            }
+          >
+            {product.isActive ? "Archive" : "Restore"}
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -210,6 +301,15 @@ export function AdminProductDetailClient({
           </Button>
         </div>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="px-4 py-3 bg-error/10 border border-error/30 rounded-[var(--radius-card)] text-sm text-error"
+        >
+          {actionError}
+        </div>
+      )}
 
       {/* Publication, Availability & Metadata */}
       <section className="bg-surface border border-border rounded-[var(--radius-card)] shadow-[var(--shadow-subtle)] p-6 space-y-5">
@@ -322,6 +422,12 @@ export function AdminProductDetailClient({
             </div>
             <div>
               <h4 className="text-[11px] uppercase tracking-widest text-text-muted mb-1">
+                Weight
+              </h4>
+              <p className="text-text-main">{product.weight || "—"}</p>
+            </div>
+            <div>
+              <h4 className="text-[11px] uppercase tracking-widest text-text-muted mb-1">
                 Origin
               </h4>
               <p className="text-text-main">{product.origin || "—"}</p>
@@ -361,6 +467,25 @@ export function AdminProductDetailClient({
               </dl>
             </div>
           )}
+          {(product.seo?.metaTitle ||
+            product.seo?.metaDescription ||
+            product.seo?.ogImage) && (
+            <div className="pt-2 border-t border-border-subtle space-y-2">
+              <h4 className="text-[11px] uppercase tracking-widest text-text-muted">
+                SEO Metadata
+              </h4>
+              <div className="text-sm space-y-1">
+                <p className="font-medium text-primary">
+                  {product.seo?.metaTitle || product.name}
+                </p>
+                {product.seo?.metaDescription && (
+                  <p className="text-xs text-text-muted">
+                    {product.seo.metaDescription}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Product Images */}
@@ -384,6 +509,25 @@ export function AdminProductDetailClient({
                   />
                 </div>
               ))}
+            </div>
+          )}
+          {(product.seo?.metaTitle ||
+            product.seo?.metaDescription ||
+            product.seo?.ogImage) && (
+            <div className="pt-2 border-t border-border-subtle space-y-2">
+              <h4 className="text-[11px] uppercase tracking-widest text-text-muted">
+                SEO Metadata
+              </h4>
+              <div className="text-sm space-y-1">
+                <p className="font-medium text-primary">
+                  {product.seo?.metaTitle || product.name}
+                </p>
+                {product.seo?.metaDescription && (
+                  <p className="text-xs text-text-muted">
+                    {product.seo.metaDescription}
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </section>

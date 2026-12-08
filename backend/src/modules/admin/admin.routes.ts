@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { requireAdmin } from "../../middleware/auth.js";
 import { csrfProtection } from "../../middleware/csrf.js";
 import { validateRequest } from "../../middleware/validate.js";
@@ -18,6 +18,8 @@ import {
   patchAdminProductStatus,
   postAdminCategory,
   postAdminProduct,
+  postAdminProductDuplicate,
+  postAdminProductImageUpload,
   removeAdminCategory,
 } from "./adminCatalog.controller.js";
 import {
@@ -32,6 +34,20 @@ import {
   categoryIdParamsSchema,
   productIdParamsSchema,
 } from "./adminCatalog.validator.js";
+import {
+  getProductImportErrorsCsv,
+  getProductImportHistory,
+  getProductImportTemplate,
+  postProductImportConfirm,
+  postProductImportParse,
+  postProductImportPreview,
+} from "./adminProductImport.controller.js";
+import {
+  confirmImportBodySchema,
+  importHistoryQuerySchema,
+  importJobIdParamsSchema,
+  previewImportBodySchema,
+} from "./adminProductImport.validator.js";
 
 export const adminRouter = Router();
 
@@ -94,6 +110,47 @@ adminRouter.post(
   postAdminProduct
 );
 
+// Bulk CSV Product Import (must be mounted before /products/:productId)
+adminRouter.get("/products/import/template", getProductImportTemplate);
+
+adminRouter.post(
+  "/products/import/parse",
+  csrfProtection(),
+  express.raw({
+    type: ["text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"],
+    limit: "5mb",
+  }),
+  postProductImportParse
+);
+
+adminRouter.post(
+  "/products/import/preview",
+  csrfProtection(),
+  express.json({ limit: "6mb" }),
+  validateRequest({ body: previewImportBodySchema }),
+  postProductImportPreview
+);
+
+adminRouter.post(
+  "/products/import/confirm",
+  csrfProtection(),
+  express.json({ limit: "6mb" }),
+  validateRequest({ body: confirmImportBodySchema }),
+  postProductImportConfirm
+);
+
+adminRouter.get(
+  "/products/import/history",
+  validateRequest({ query: importHistoryQuerySchema }),
+  getProductImportHistory
+);
+
+adminRouter.get(
+  "/products/import/:jobId/errors.csv",
+  validateRequest({ params: importJobIdParamsSchema }),
+  getProductImportErrorsCsv
+);
+
 adminRouter.get(
   "/products/:productId",
   validateRequest({ params: productIdParamsSchema }),
@@ -105,6 +162,20 @@ adminRouter.patch(
   csrfProtection(),
   validateRequest({ params: productIdParamsSchema, body: adminUpdateProductSchema }),
   patchAdminProduct
+);
+
+adminRouter.post(
+  "/products/upload-image",
+  csrfProtection(),
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "5mb" }),
+  postAdminProductImageUpload
+);
+
+adminRouter.post(
+  "/products/:productId/duplicate",
+  csrfProtection(),
+  validateRequest({ params: productIdParamsSchema }),
+  postAdminProductDuplicate
 );
 
 adminRouter.patch(

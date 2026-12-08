@@ -1,6 +1,7 @@
 import {
   ApiClientError,
   apiRequest,
+  ensureCsrfToken,
   getApiBaseUrl,
   type DeliveryTier,
   type PaymentMethod,
@@ -711,6 +712,7 @@ export interface AdminProductVariantDTO {
   variantId: string;
   sku: string;
   name: string;
+  colorName?: string;
   hex: string;
   image?: string;
   pricePaise: number | null;
@@ -718,6 +720,12 @@ export interface AdminProductVariantDTO {
   isPriceApproved: boolean;
   stockQuantity: number;
   isActive: boolean;
+}
+
+export interface AdminProductSeoDTO {
+  metaTitle?: string;
+  metaDescription?: string;
+  ogImage?: string;
 }
 
 export interface AdminProductDTO {
@@ -735,7 +743,9 @@ export interface AdminProductDTO {
   images: string[];
   materials: string[];
   dimensions: string;
+  weight?: string;
   specs: Record<string, string>;
+  seo?: AdminProductSeoDTO;
   careInstructions: string;
   origin: string;
   leadTime: string;
@@ -768,6 +778,43 @@ export interface AdminProductDetailResponse {
   product: AdminProductDTO;
 }
 
+export interface AdminProductVariantInput {
+  variantId: string;
+  sku: string;
+  name: string;
+  colorName?: string;
+  hex: string;
+  image?: string;
+  pricePaise: number | null;
+  originalPricePaise: number | null;
+  isPriceApproved: boolean;
+  stockQuantity: number;
+  isActive: boolean;
+}
+
+export interface AdminCreateProductRequest {
+  name: string;
+  slug: string;
+  subtitle?: string;
+  description: string;
+  category: string;
+  subCategorySlug?: string;
+  images: string[];
+  materials?: string[];
+  dimensions?: string;
+  weight?: string;
+  specs?: Record<string, string>;
+  seo?: AdminProductSeoDTO;
+  careInstructions?: string;
+  origin?: string;
+  leadTime?: string;
+  isNewArrival?: boolean;
+  isBestseller?: boolean;
+  isPublished?: boolean;
+  isActive?: boolean;
+  variants: AdminProductVariantInput[];
+}
+
 export interface AdminUpdateProductInfoRequest {
   name?: string;
   slug?: string;
@@ -778,10 +825,27 @@ export interface AdminUpdateProductInfoRequest {
   images?: string[];
   materials?: string[];
   dimensions?: string;
+  weight?: string;
   specs?: Record<string, string>;
+  seo?: AdminProductSeoDTO;
   careInstructions?: string;
   origin?: string;
   leadTime?: string;
+  isNewArrival?: boolean;
+  isBestseller?: boolean;
+  isPublished?: boolean;
+  isActive?: boolean;
+  variants?: AdminProductVariantInput[];
+}
+
+export interface AdminUpdateProductStatusRequest {
+  isPublished?: boolean;
+  isActive?: boolean;
+}
+
+export interface AdminProductImageUploadResponse {
+  url: string;
+  storage: "cloudinary" | "local";
 }
 
 // ---------------------------------------------------------------------------
@@ -1303,6 +1367,15 @@ export async function getAdminProduct(
   );
 }
 
+export async function createAdminProduct(
+  payload: AdminCreateProductRequest
+): Promise<AdminProductDetailResponse> {
+  return apiRequest<AdminProductDetailResponse>("/admin/products", {
+    method: "POST",
+    body: payload,
+  });
+}
+
 export async function updateAdminProduct(
   productId: string,
   payload: AdminUpdateProductInfoRequest
@@ -1312,6 +1385,285 @@ export async function updateAdminProduct(
     {
       method: "PATCH",
       body: payload,
+    }
+  );
+}
+
+export async function updateAdminProductStatus(
+  productId: string,
+  payload: AdminUpdateProductStatusRequest
+): Promise<AdminProductDetailResponse> {
+  return apiRequest<AdminProductDetailResponse>(
+    `/admin/products/${encodeURIComponent(productId)}/status`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export async function duplicateAdminProduct(
+  productId: string
+): Promise<AdminProductDetailResponse> {
+  return apiRequest<AdminProductDetailResponse>(
+    `/admin/products/${encodeURIComponent(productId)}/duplicate`,
+    {
+      method: "POST",
+    }
+  );
+}
+
+export async function uploadAdminProductImage(
+  file: File
+): Promise<AdminProductImageUploadResponse> {
+  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+  if (!allowedTypes.includes(file.type)) {
+    throw new ApiClientError(
+      400,
+      "UNSUPPORTED_MEDIA_TYPE",
+      "Only JPEG, PNG, and WebP images are supported."
+    );
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new ApiClientError(
+      400,
+      "FILE_TOO_LARGE",
+      "Image size must be 5 MB or smaller."
+    );
+  }
+
+  const csrfToken = await ensureCsrfToken();
+  const res = await fetch(`${getApiBaseUrl()}/admin/products/upload-image`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": file.type,
+      "X-CSRF-Token": csrfToken,
+    },
+    body: file,
+  });
+
+  const payload = (await res.json().catch(() => null)) as
+    | { success: true; data: AdminProductImageUploadResponse }
+    | { success: false; error?: { code?: string; message?: string } }
+    | null;
+
+  if (!res.ok || !payload || !("success" in payload) || !payload.success) {
+    const errObj =
+      payload && "error" in payload ? payload.error : undefined;
+    throw new ApiClientError(
+      res.status,
+      errObj?.code || "IMAGE_UPLOAD_FAILED",
+      errObj?.message || `Failed to upload image (status ${res.status}).`
+    );
+  }
+
+  return payload.data;
+}
+
+// ---------------------------------------------------------------------------
+// Bulk Product CSV Import Types & API Functions
+// ---------------------------------------------------------------------------
+
+export type ImportTargetField =
+  | "productName"
+  | "slug"
+  | "description"
+  | "category"
+  | "brand"
+  | "productStatus"
+  | "productImages"
+  | "primaryImage"
+  | "variantName"
+  | "sku"
+  | "variantAttributes"
+  | "sellingPrice"
+  | "originalPrice"
+  | "stockQuantity"
+  | "productSpecifications"
+  | "seoTitle"
+  | "seoDescription"
+  | "priceApproved";
+
+export type ImportColumnMapping = Partial<Record<ImportTargetField, string>>;
+
+export interface ImportSupportedField {
+  header: string;
+  field: ImportTargetField;
+  required: boolean;
+  description: string;
+}
+
+export interface ProductImportParseResponse {
+  headers: string[];
+  totalRows: number;
+  sampleRows: Array<{ rowNumber: number; values: Record<string, string> }>;
+  suggestedMapping: ImportColumnMapping;
+  supportedFields: ImportSupportedField[];
+}
+
+export interface ProductImportOptions {
+  publishMode: "draft" | "published";
+  duplicateSkuPolicy: "skip" | "update" | "stop";
+  existingProductPolicy: "keep" | "update";
+  priceApproval: boolean;
+  continueOnError: boolean;
+  imageHandling: "require_valid" | "skip_invalid";
+}
+
+export interface ProductImportErrorEntry {
+  rowNumber: number;
+  sku?: string;
+  slug?: string;
+  field?: string;
+  message: string;
+}
+
+export interface ProductImportPreviewResponse {
+  summary: {
+    totalRows: number;
+    productsDetected: number;
+    variantsDetected: number;
+    validRows: number;
+    invalidRows: number;
+    createdCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    errorCount: number;
+    duplicateSkusInCsv: number;
+    duplicateSkusInDb: number;
+    missingRequiredFieldsCount: number;
+    invalidPricesOrStockCount: number;
+    invalidCategoriesCount: number;
+    invalidImageUrlsCount: number;
+  };
+  errors: ProductImportErrorEntry[];
+  previewProducts: Array<{
+    name: string;
+    slug: string;
+    categoryName: string;
+    action: "create" | "update" | "skip" | "error";
+    variantCount: number;
+    skus: string[];
+    isPublished: boolean;
+    firstRowNumber: number;
+  }>;
+  canConfirm: boolean;
+}
+
+export interface ProductImportJobDTO {
+  id: string;
+  filename: string;
+  adminEmail: string;
+  status: "completed" | "completed_with_errors" | "failed";
+  options: ProductImportOptions;
+  summary: {
+    totalRows: number;
+    productsDetected: number;
+    variantsDetected: number;
+    validRows: number;
+    invalidRows: number;
+    createdCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    errorCount: number;
+  };
+  errors: ProductImportErrorEntry[];
+  createdAt: string;
+}
+
+export interface ProductImportConfirmResponse {
+  job: ProductImportJobDTO;
+  idempotentReplay: boolean;
+}
+
+export interface ProductImportHistoryResponse {
+  items: ProductImportJobDTO[];
+  pagination: AdminPaginationMeta;
+}
+
+export function getProductImportTemplateUrl(): string {
+  return `${getApiBaseUrl()}/admin/products/import/template`;
+}
+
+export function getProductImportErrorsCsvUrl(jobId: string): string {
+  return `${getApiBaseUrl()}/admin/products/import/${encodeURIComponent(jobId)}/errors.csv`;
+}
+
+export async function parseAdminProductCsv(
+  csvText: string
+): Promise<ProductImportParseResponse> {
+  const csrfToken = await ensureCsrfToken();
+  const res = await fetch(`${getApiBaseUrl()}/admin/products/import/parse`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "X-CSRF-Token": csrfToken,
+    },
+    body: csvText,
+  });
+
+  const payload = (await res.json().catch(() => null)) as
+    | { success: true; data: ProductImportParseResponse }
+    | { success: false; error?: { code?: string; message?: string } }
+    | null;
+
+  if (!res.ok || !payload || !("success" in payload) || !payload.success) {
+    const errObj = payload && "error" in payload ? payload.error : undefined;
+    throw new ApiClientError(
+      res.status,
+      errObj?.code || "CSV_PARSE_FAILED",
+      errObj?.message || `Failed to parse CSV (status ${res.status}).`
+    );
+  }
+  return payload.data;
+}
+
+export async function previewAdminProductImport(payload: {
+  csvText: string;
+  filename: string;
+  mapping: ImportColumnMapping;
+  options: ProductImportOptions;
+}): Promise<ProductImportPreviewResponse> {
+  return apiRequest<ProductImportPreviewResponse>(
+    "/admin/products/import/preview",
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export async function confirmAdminProductImport(payload: {
+  csvText: string;
+  filename: string;
+  mapping: ImportColumnMapping;
+  options: ProductImportOptions;
+  idempotencyKey: string;
+}): Promise<ProductImportConfirmResponse> {
+  return apiRequest<ProductImportConfirmResponse>(
+    "/admin/products/import/confirm",
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export async function getAdminProductImportHistory(
+  query?: { page?: number; limit?: number },
+  signal?: AbortSignal
+): Promise<ProductImportHistoryResponse> {
+  const qs = buildQueryString({
+    page: query?.page,
+    limit: query?.limit,
+  });
+  return apiRequest<ProductImportHistoryResponse>(
+    `/admin/products/import/history${qs}`,
+    {
+      method: "GET",
+      signal,
     }
   );
 }

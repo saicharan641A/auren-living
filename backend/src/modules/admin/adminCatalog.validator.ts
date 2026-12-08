@@ -109,6 +109,7 @@ const adminVariantSchema = z
       .max(60)
       .regex(/^[A-Z0-9_-]+$/, "SKU must contain only A-Z, 0-9, _ or -"),
     name: z.string().trim().min(1).max(100),
+    colorName: z.string().trim().max(80).optional(),
     hex: z.string().trim().regex(/^#[0-9A-Fa-f]{6}$/, "Hex must be #RRGGBB"),
     image: httpUrlString.optional(),
     pricePaise: z.number().int().positive().nullable().optional().default(null),
@@ -157,6 +158,17 @@ const adminVariantSchema = z
     }
   });
 
+const productSeoSchema = z
+  .object({
+    metaTitle: z.string().trim().max(160).optional().default(""),
+    metaDescription: z.string().trim().max(320).optional().default(""),
+    ogImage: z
+      .union([httpUrlString, z.literal("")])
+      .optional()
+      .default(""),
+  })
+  .optional();
+
 export const adminCreateProductSchema = z.object({
   name: z.string().trim().min(2).max(160),
   slug: slugString,
@@ -167,10 +179,12 @@ export const adminCreateProductSchema = z.object({
   images: z.array(httpUrlString).min(1).max(20),
   materials: z.array(z.string().trim().min(1).max(80)).max(20).optional().default([]),
   dimensions: z.string().trim().max(200).optional().default(""),
+  weight: z.string().trim().max(120).optional().default(""),
   specs: z.record(z.string().trim().min(1), z.string().trim()).optional().default({}),
   careInstructions: z.string().trim().max(2000).optional().default(""),
   origin: z.string().trim().max(120).optional().default(""),
   leadTime: z.string().trim().max(120).optional().default(""),
+  seo: productSeoSchema,
   isNewArrival: z.boolean().optional().default(false),
   isBestseller: z.boolean().optional().default(false),
   isPublished: z.boolean().optional().default(false),
@@ -189,10 +203,12 @@ export const adminUpdateProductSchema = z
     images: z.array(httpUrlString).min(1).max(20).optional(),
     materials: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
     dimensions: z.string().trim().max(200).optional(),
+    weight: z.string().trim().max(120).optional(),
     specs: z.record(z.string().trim().min(1), z.string().trim()).optional(),
     careInstructions: z.string().trim().max(2000).optional(),
     origin: z.string().trim().max(120).optional(),
     leadTime: z.string().trim().max(120).optional(),
+    seo: productSeoSchema,
     isNewArrival: z.boolean().optional(),
     isBestseller: z.boolean().optional(),
     isPublished: z.boolean().optional(),

@@ -31,10 +31,16 @@ export interface AdminProductDTO {
   images: string[];
   materials: string[];
   dimensions: string;
+  weight?: string;
   specs: Record<string, string>;
   careInstructions: string;
   origin: string;
   leadTime: string;
+  seo?: {
+    metaTitle?: string;
+    metaDescription?: string;
+    ogImage?: string;
+  };
   rating: number;
   reviewCount: number;
   isNewArrival: boolean;
@@ -102,10 +108,22 @@ export function serializeAdminProduct(
     images: doc.images,
     materials: doc.materials,
     dimensions: doc.dimensions,
+    ...(doc.weight ? { weight: doc.weight } : {}),
     specs: specsObj,
     careInstructions: doc.careInstructions,
     origin: doc.origin,
     leadTime: doc.leadTime,
+    ...(doc.seo
+      ? {
+          seo: {
+            ...(doc.seo.metaTitle ? { metaTitle: doc.seo.metaTitle } : {}),
+            ...(doc.seo.metaDescription
+              ? { metaDescription: doc.seo.metaDescription }
+              : {}),
+            ...(doc.seo.ogImage ? { ogImage: doc.seo.ogImage } : {}),
+          },
+        }
+      : {}),
     rating: doc.rating,
     reviewCount: doc.reviewCount,
     isNewArrival: doc.isNewArrival,
@@ -116,6 +134,7 @@ export function serializeAdminProduct(
       variantId: v.variantId,
       sku: v.sku,
       name: v.name,
+      ...(v.colorName ? { colorName: v.colorName } : {}),
       hex: v.hex,
       ...(v.image ? { image: v.image } : {}),
       pricePaise: v.pricePaise,

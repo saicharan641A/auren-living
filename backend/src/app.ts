@@ -1,3 +1,4 @@
+import path from "node:path";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -24,9 +25,10 @@ export const app = express();
 
 app.set("trust proxy", 1);
 
-app.use(helmet());
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 app.use(cors(createCorsOptions()));
+app.use("/uploads", express.static(path.resolve("uploads")));
 
 // Capture raw request body for payment webhook HMAC verification before general JSON parsing
 app.use(

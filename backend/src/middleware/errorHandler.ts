@@ -44,6 +44,15 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     statusCode = 400;
     code = "INVALID_JSON";
     message = "Malformed JSON request body";
+  } else if (
+    err &&
+    typeof err === "object" &&
+    "type" in err &&
+    (err as { type?: string }).type === "entity.too.large"
+  ) {
+    statusCode = 413;
+    code = "PAYLOAD_TOO_LARGE";
+    message = "Uploaded payload exceeds maximum allowed size";
   } else if (err instanceof mongoose.Error.ValidationError) {
     statusCode = 400;
     code = "DATABASE_VALIDATION_ERROR";
